@@ -25,12 +25,23 @@ define_class!(
 
         #[unsafe(method(sendEvent:))]
         fn send_event(&self, event: &NSEvent) {
-            if event.r#type() == NSEventType::KeyDown
-                && let Some(controller) = self.ivars().get().and_then(Weak::load)
-                && let Some(action) = key_action(event)
-                && !self.firstResponder().and_then(|responder| responder.downcast::<NSTextView>().ok())
-                    .is_some_and(|editor| editor.hasMarkedText())
-            {
+            let Some(controller) = (event.r#type() == NSEventType::KeyDown)
+                .then(|| self.ivars().get().and_then(Weak::load))
+                .flatten()
+            else {
+                unsafe { msg_send![super(self), sendEvent: event] }
+                return;
+            };
+            let action = key_action(event);
+            let instant = controller.instant_enabled();
+            let editor = if action.is_some() || instant {
+                self.firstResponder()
+                    .and_then(|responder| responder.downcast::<NSTextView>().ok())
+            } else {
+                None
+            };
+            let marked = editor.as_ref().is_some_and(|editor| editor.hasMarkedText());
+            if let Some(action) = action && !marked {
                 match action {
                     KeyAction::Hide => controller.hide(),
                     KeyAction::Move(delta) => controller.move_selection(delta),
@@ -38,10 +49,46 @@ define_class!(
                 }
                 return;
             }
+
+            let query = if instant && !marked {
+                editor.as_deref().and_then(|editor| typed_query(event, editor))
+            } else {
+                None
+            };
+            // Let the field editor finish the edit and update the results before launching.
             unsafe { msg_send![super(self), sendEvent: event] }
+            if let (Some(query), Some(editor)) = (query, editor)
+                && self.isKeyWindow()
+                && !editor.hasMarkedText()
+                && *editor.string() == *query
+            {
+                controller.launch_instant(&query);
+            }
         }
     }
 );
+
+fn typed_query(event: &NSEvent, editor: &NSTextView) -> Option<Retained<NSString>> {
+    if event
+        .modifierFlags()
+        .intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control)
+    {
+        return None;
+    }
+    let characters = event.characters()?;
+    if characters.length() == 0 || characters.to_string().chars().any(char::is_control) {
+        return None;
+    }
+
+    // Only accept the exact change produced by inserting the keystroke.
+    let text = editor.string();
+    let range = editor.selectedRange();
+    if range.location.checked_add(range.length)? > text.length() {
+        return None;
+    }
+    let query = text.stringByReplacingCharactersInRange_withString(range, &characters);
+    (*query != *text).then_some(query)
+}
 
 enum KeyAction {
     Hide,

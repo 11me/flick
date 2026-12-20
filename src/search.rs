@@ -67,6 +67,21 @@ pub fn query_letters(query: &str) -> Vec<char> {
         .collect()
 }
 
+pub fn is_unique_prefix<'a>(query: &str, mut matches: impl Iterator<Item = &'a Name>) -> bool {
+    let Some(name) = matches.next() else {
+        return false;
+    };
+    if matches.next().is_some() || query.trim().is_empty() {
+        return false;
+    }
+    let mut letters = name.text.chars();
+    query.chars().all(|ch| {
+        letters
+            .next()
+            .is_some_and(|letter| letter.to_lowercase().eq(ch.to_lowercase()))
+    })
+}
+
 pub fn fuzzy(name: &Name, query: &[char]) -> Option<Match> {
     if query.is_empty() {
         return Some(Match {
@@ -192,6 +207,38 @@ mod tests {
             matches("🧰 Éditeur", "é D").unwrap().ranges,
             vec![3..4, 4..5]
         );
+    }
+
+    #[test]
+    fn instant_requires_a_literal_prefix_of_the_only_fuzzy_match() {
+        let apps =
+            ["Terminal", "iTerm", "Éditeur", "Google Chrome"].map(|name| Name::new(name.into()));
+        let instant = |query| {
+            let letters = query_letters(query);
+            is_unique_prefix(
+                query,
+                apps.iter().filter(|name| fuzzy(name, &letters).is_some()),
+            )
+        };
+
+        for query in ["TERMI", "terminal", "éD", "Google C"] {
+            assert!(instant(query), "{query:?}");
+        }
+        for query in [
+            "",
+            " ",
+            "query",
+            "ter",
+            "ermina",
+            "trmnl",
+            " Google",
+            "GoogleC",
+            "Google  C",
+        ] {
+            assert!(!instant(query), "{query:?}");
+        }
+        assert!(!is_unique_prefix("", apps[..1].iter()));
+        assert!(!is_unique_prefix(" ", apps[..1].iter()));
     }
 
     #[test]

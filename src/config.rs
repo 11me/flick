@@ -124,6 +124,7 @@ struct ColorOverrides {
 
 pub struct Config {
     pub hotkey: Shortcut,
+    pub instant: bool,
     pub theme: Theme,
     pub mode: Mode,
     pub width: f64,
@@ -204,6 +205,7 @@ impl Config {
 
         Self {
             hotkey,
+            instant: boolean(Some(table), "instant", false),
             theme,
             mode,
             width: number(
@@ -375,5 +377,18 @@ selection = "bad"
         assert_eq!(Config::default().hotkey, Shortcut::CommandSpace);
         let example = Config::parse(include_str!("../config.example.toml")).unwrap();
         assert_eq!(example.hotkey, Shortcut::CommandSpace);
+    }
+
+    #[test]
+    fn instant_requires_a_top_level_true_value() {
+        assert!(!Config::default().instant);
+        assert!(Config::parse("instant = true").unwrap().instant);
+        for text in [
+            "instant = false",
+            "instant = 'true'",
+            "[appearance]\ninstant = true",
+        ] {
+            assert!(!Config::parse(text).unwrap().instant);
+        }
     }
 }

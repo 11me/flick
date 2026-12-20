@@ -2,6 +2,7 @@ use crate::config::Shortcut;
 use crate::controller::Controller;
 use objc2::rc::Retained;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, ns_string};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::mem::size_of;
@@ -14,6 +15,9 @@ const NOT_HANDLED: Status = -9874;
 const ALREADY_REGISTERED: Status = -9878;
 const SPACE: u32 = 0x31;
 const SIGNATURE: u32 = u32::from_be_bytes(*b"Lnch");
+const KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
+const HOTKEY_PRESSED: u32 = 5;
+const HOTKEY_RELEASED: u32 = 6;
 
 #[repr(C)]
 struct EventType {
@@ -49,6 +53,7 @@ unsafe extern "C" {
         reference: *mut Handle,
     ) -> Status;
     fn UnregisterEventHotKey(reference: Handle) -> Status;
+    fn GetEventKind(event: Handle) -> u32;
     fn GetEventParameter(
         event: Handle,
         name: u32,
@@ -66,17 +71,17 @@ pub struct Handler<'a>(NonNull<c_void>, PhantomData<&'a Controller>);
 
 impl<'a> Handler<'a> {
     pub fn install(controller: &'a Controller) -> Result<Self, Status> {
-        let event = EventType {
-            class: u32::from_be_bytes(*b"keyb"),
-            kind: 6,
-        }; // HotKeyReleased
+        let events = [HOTKEY_PRESSED, HOTKEY_RELEASED].map(|kind| EventType {
+            class: KEYBOARD,
+            kind,
+        });
         let mut handle = ptr::null_mut();
         let status = unsafe {
             InstallEventHandler(
                 GetApplicationEventTarget(),
                 on_hotkey,
-                1,
-                &event,
+                events.len(),
+                events.as_ptr(),
                 ptr::from_ref(controller).cast_mut().cast(),
                 &mut handle,
             )
@@ -113,13 +118,14 @@ unsafe extern "C" fn on_hotkey(_: Handle, event: Handle, context: Handle) -> Sta
 
     // The main-thread handler borrows its controller until removal.
     let controller = unsafe { &*context.cast::<Controller>() };
-    controller.handle_shortcut(id.id);
+    controller.handle_shortcut(id.id, unsafe { GetEventKind(event) } == HOTKEY_PRESSED);
     0
 }
 
 pub struct Registration {
     pub shortcut: Shortcut,
     handle: NonNull<c_void>,
+    pressed: Cell<bool>,
 }
 
 impl Registration {
@@ -148,7 +154,11 @@ impl Registration {
         };
         NonNull::new(handle)
             .filter(|_| status == 0)
-            .map(|handle| Self { shortcut, handle })
+            .map(|handle| Self {
+                shortcut,
+                handle,
+                pressed: Cell::new(false),
+            })
             .ok_or_else(|| match status {
                 ALREADY_REGISTERED => format!(
                     "{label} is in use by another app. Choose another shortcut in Flick’s config."
@@ -157,8 +167,12 @@ impl Registration {
             })
     }
 
-    pub fn id(&self) -> u32 {
-        modifier(self.shortcut)
+    pub fn starts_press(&self, id: u32, pressed: bool) -> bool {
+        if id != modifier(self.shortcut) {
+            return false;
+        }
+        let was_pressed = self.pressed.replace(pressed);
+        pressed && !was_pressed
     }
 }
 

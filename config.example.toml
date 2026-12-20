@@ -2,6 +2,8 @@
 # Free Command+Space in macOS Keyboard Shortcuts if Spotlight uses it.
 # Set "option+space" to use Option+Space instead.
 hotkey = "cmd+space"
+# Launch as soon as typing a prefix leaves one matching app.
+# instant = true
 
 [appearance]
 theme = "macos" # macos or omarchy

@@ -1,6 +1,7 @@
 use crate::catalog::{App, Catalog, History, ResultRow, discover};
 use crate::config::{Config, ConfigError, Shortcut};
 use crate::hotkey::Registration;
+use crate::search::is_unique_prefix;
 use crate::view::{Panel, Results, View};
 use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound};
@@ -260,15 +261,14 @@ impl Controller {
         state.reporting_error.set(false);
     }
 
-    pub fn handle_shortcut(&self, id: u32) {
+    pub fn handle_shortcut(&self, id: u32, pressed: bool) {
         let state = self.ivars();
-        if state.reporting_error.get()
-            || state
-                .registration
-                .borrow()
-                .as_ref()
-                .is_none_or(|key| key.id() != id)
-        {
+        let starts_press = state
+            .registration
+            .borrow()
+            .as_ref()
+            .is_some_and(|key| key.starts_press(id, pressed));
+        if !starts_press || state.reporting_error.get() {
             return;
         }
         if state.visible.get() {
@@ -418,6 +418,31 @@ impl Controller {
     pub fn launch_selected(&self) {
         let selected = self.ivars().model.borrow().selection.index();
         self.launch(selected);
+    }
+
+    pub fn instant_enabled(&self) -> bool {
+        let state = self.ivars();
+        state.visible.get() && state.model.borrow().config.instant
+    }
+
+    pub fn launch_instant(&self, query: &NSString) {
+        let state = self.ivars();
+        if !state.visible.get() || &*state.view.input.stringValue() != query {
+            return;
+        }
+        let unique_prefix = {
+            let model = state.model.borrow();
+            is_unique_prefix(
+                &query.to_string(),
+                model
+                    .results
+                    .iter()
+                    .map(|row| &model.catalog.app(row.app).name),
+            )
+        };
+        if unique_prefix {
+            self.launch(0);
+        }
     }
 
     fn launch(&self, index: usize) {

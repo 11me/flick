@@ -32,6 +32,8 @@ Apple has not notarized Flick. If macOS blocks it, [build from source](#build-an
 - Type `trm` to find Terminal. Leave the field empty to see recent and frequent apps.
 - Use **↑** and **↓** to select an app. Press **Return** to open it or **Esc** to cancel.
 
+**[Instant mode](https://tools.suckless.org/dmenu/patches/instant/)** (source builds) opens an app as soon as its name starts with your query and no other app matches. Fuzzy abbreviations still need **Return**. To enable it, put `instant = true` at the top of `~/.config/flick/config.toml`.
+
 ## Themes
 
 Flick follows your Mac’s appearance by default. For the compact theme below, set `theme = "omarchy"` under `[appearance]` in `~/.config/flick/config.toml`.
