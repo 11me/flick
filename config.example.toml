@@ -1,0 +1,29 @@
+# Copy to ~/.config/launcher/config.toml.
+# Set "cmd+space" after freeing the shortcut in macOS Keyboard Shortcuts.
+hotkey = "option+space"
+
+[appearance]
+theme = "macos" # macos or omarchy
+mode = "auto"   # auto, light or dark
+# Set only the values you want to override for the selected theme.
+# width = 640
+# max_results = 8
+# show_icons = true
+# icon_size = 24
+# corner_radius = 16
+# border_width = 0.5
+# shadow = true
+# blur = false
+
+[font]
+# family = "system" # Use a font family or PostScript name.
+# size = 14
+# input_size = 22
+
+[colors]
+# background = "#f6f6f6"
+# foreground = "#1d1d1f"
+# selection = "#0063e1"
+# selection_text = "#ffffff"
+# match = "#005ccf"
+# border = "#d2d2d4"

@@ -1,0 +1,341 @@
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+use toml::{Table, Value};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shortcut {
+    #[default]
+    OptionSpace,
+    CommandSpace,
+}
+
+impl Shortcut {
+    fn parse(text: &str) -> Option<Self> {
+        let (modifier, key) = text.split_once('+')?;
+        if !key.trim().eq_ignore_ascii_case("space") {
+            return None;
+        }
+        match modifier.trim().to_ascii_lowercase().as_str() {
+            "option" | "alt" => Some(Self::OptionSpace),
+            "command" | "cmd" => Some(Self::CommandSpace),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OptionSpace => "Option+Space",
+            Self::CommandSpace => "Cmd+Space",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Macos,
+    Omarchy,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color(u32);
+
+impl Color {
+    fn parse(hex: &str) -> Option<Self> {
+        let hex = hex.strip_prefix('#')?;
+        (hex.len() == 6)
+            .then(|| u32::from_str_radix(hex, 16).ok().map(Self))
+            .flatten()
+    }
+
+    pub fn rgb(self) -> [f64; 3] {
+        [16, 8, 0].map(|shift| ((self.0 >> shift) & 255) as f64 / 255.0)
+    }
+}
+
+pub struct Palette {
+    pub background: Color,
+    pub foreground: Color,
+    pub dim: Color,
+    pub selection: Color,
+    pub selection_text: Color,
+    pub matched: Color,
+    pub border: Color,
+    pub separator: Color,
+}
+
+impl Palette {
+    fn preset(theme: Theme, dark: bool) -> Self {
+        let hex = match (theme, dark) {
+            (Theme::Macos, false) => [
+                0xf6f6f6, 0x1d1d1f, 0x6c6c70, 0x0063e1, 0xffffff, 0x005ccf, 0xd2d2d4, 0xe0e0e2,
+            ],
+            (Theme::Macos, true) => [
+                0x2c2c2e, 0xf2f2f7, 0x98989f, 0x0a5fd6, 0xffffff, 0x91bdff, 0x48484a, 0x424244,
+            ],
+            (Theme::Omarchy, false) => [
+                0xe1e2e7, 0x343b58, 0x565f89, 0x2e7de9, 0xffffff, 0x8c4700, 0x2e7de9, 0xc4c8da,
+            ],
+            (Theme::Omarchy, true) => [
+                0x1a1b26, 0xc0caf5, 0x828bb6, 0x7aa2f7, 0x15161e, 0xff9e64, 0x7aa2f7, 0x24283b,
+            ],
+        };
+        let [
+            background,
+            foreground,
+            dim,
+            selection,
+            selection_text,
+            matched,
+            border,
+            separator,
+        ] = hex.map(Color);
+        Self {
+            background,
+            foreground,
+            dim,
+            selection,
+            selection_text,
+            matched,
+            border,
+            separator,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ColorOverrides {
+    background: Option<Color>,
+    foreground: Option<Color>,
+    selection: Option<Color>,
+    selection_text: Option<Color>,
+    matched: Option<Color>,
+    border: Option<Color>,
+}
+
+pub struct Config {
+    pub hotkey: Shortcut,
+    pub theme: Theme,
+    pub mode: Mode,
+    pub width: f64,
+    pub max_results: usize,
+    pub show_icons: bool,
+    pub icon_size: f64,
+    pub corner_radius: f64,
+    pub border_width: f64,
+    pub shadow: bool,
+    pub blur: bool,
+    pub font_family: String,
+    pub font_size: f64,
+    pub input_size: f64,
+    colors: ColorOverrides,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::from_table(&Table::new())
+    }
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, &'static str> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text).map_err(|_| "Invalid TOML in Launcher config."),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(_) => Err("Could not read Launcher config."),
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        Ok(Self::from_table(&text.parse::<Table>()?))
+    }
+
+    fn from_table(table: &Table) -> Self {
+        let appearance = table.get("appearance").and_then(Value::as_table);
+        let font = table.get("font").and_then(Value::as_table);
+        let colors = table.get("colors").and_then(Value::as_table);
+        let extra = |key| string(colors, key).and_then(Color::parse);
+        let theme = match string(appearance, "theme") {
+            Some("omarchy") => Theme::Omarchy,
+            _ => Theme::Macos,
+        };
+        let mode = match string(appearance, "mode") {
+            Some("light") => Mode::Light,
+            Some("dark") => Mode::Dark,
+            _ => Mode::Auto,
+        };
+        let macos = theme == Theme::Macos;
+
+        Self {
+            hotkey: string(Some(table), "hotkey")
+                .and_then(Shortcut::parse)
+                .unwrap_or_default(),
+            theme,
+            mode,
+            width: number(
+                appearance,
+                "width",
+                if macos { 640.0 } else { 520.0 },
+                240.0,
+                1200.0,
+            ),
+            max_results: appearance
+                .and_then(|table| table.get("max_results"))
+                .and_then(Value::as_integer)
+                .unwrap_or(8)
+                .clamp(1, 30) as usize,
+            show_icons: boolean(appearance, "show_icons", true),
+            icon_size: number(
+                appearance,
+                "icon_size",
+                if macos { 24.0 } else { 22.0 },
+                12.0,
+                64.0,
+            ),
+            corner_radius: number(
+                appearance,
+                "corner_radius",
+                if macos { 16.0 } else { 0.0 },
+                0.0,
+                32.0,
+            ),
+            border_width: number(
+                appearance,
+                "border_width",
+                if macos { 0.5 } else { 2.0 },
+                0.0,
+                6.0,
+            ),
+            shadow: boolean(appearance, "shadow", macos),
+            blur: boolean(appearance, "blur", false),
+            font_family: string(font, "family")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(if macos { "system" } else { "Menlo" })
+                .to_owned(),
+            font_size: number(font, "size", 14.0, 10.0, 28.0),
+            input_size: number(
+                font,
+                "input_size",
+                if macos { 22.0 } else { 14.0 },
+                12.0,
+                36.0,
+            ),
+            colors: ColorOverrides {
+                background: extra("background"),
+                foreground: extra("foreground"),
+                selection: extra("selection"),
+                selection_text: extra("selection_text"),
+                matched: extra("match"),
+                border: extra("border"),
+            },
+        }
+    }
+
+    pub fn palette(&self, system_dark: bool) -> Palette {
+        let dark = match self.mode {
+            Mode::Auto => system_dark,
+            Mode::Light => false,
+            Mode::Dark => true,
+        };
+        let mut palette = Palette::preset(self.theme, dark);
+        let colors = &self.colors;
+        palette.background = colors.background.unwrap_or(palette.background);
+        palette.foreground = colors.foreground.unwrap_or(palette.foreground);
+        palette.selection = colors.selection.unwrap_or(palette.selection);
+        palette.selection_text = colors.selection_text.unwrap_or(palette.selection_text);
+        palette.matched = colors.matched.unwrap_or(palette.matched);
+        palette.border = colors.border.unwrap_or(palette.border);
+        palette
+    }
+}
+
+fn string<'a>(table: Option<&'a Table>, key: &str) -> Option<&'a str> {
+    table?.get(key)?.as_str()
+}
+
+fn boolean(table: Option<&Table>, key: &str, default: bool) -> bool {
+    table
+        .and_then(|table| table.get(key))
+        .and_then(Value::as_bool)
+        .unwrap_or(default)
+}
+
+fn number(table: Option<&Table>, key: &str, default: f64, min: f64, max: f64) -> f64 {
+    table
+        .and_then(|table| table.get(key))
+        .and_then(|value| {
+            value
+                .as_float()
+                .or_else(|| value.as_integer().map(|n| n as f64))
+        })
+        .filter(|value| value.is_finite())
+        .unwrap_or(default)
+        .clamp(min, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applies_theme_defaults_and_overrides() {
+        let config = Config::parse(
+            r##"
+hotkey = "Cmd+Space"
+[appearance]
+theme = "omarchy"
+mode = "dark"
+blur = true
+[colors]
+match = "#0102ab"
+"##,
+        )
+        .unwrap();
+        assert_eq!(config.hotkey, Shortcut::CommandSpace);
+        assert_eq!(config.width, 520.0);
+        assert_eq!(config.font_family, "Menlo");
+        assert!(config.blur);
+        assert_eq!(config.palette(false).matched, Color(0x0102ab));
+        assert_eq!(config.palette(false).selection, Color(0x7aa2f7));
+    }
+
+    #[test]
+    fn falls_back_for_invalid_values_and_limits_geometry() {
+        let config = Config::parse(
+            r#"
+hotkey = "invalid"
+[appearance]
+width = nan
+max_results = 900
+show_icons = "false"
+[font]
+size = 2
+[colors]
+selection = "bad"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.hotkey, Shortcut::OptionSpace);
+        assert_eq!(config.width, 640.0);
+        assert_eq!(config.max_results, 30);
+        assert!(config.show_icons);
+        assert_eq!(config.font_size, 10.0);
+        assert_eq!(config.palette(false).selection, Color(0x0063e1));
+        assert!(Config::parse("[appearance").is_err());
+    }
+
+    #[test]
+    fn example_is_valid() {
+        Config::parse(include_str!("../config.example.toml")).unwrap();
+    }
+}

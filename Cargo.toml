@@ -1,0 +1,31 @@
+[package]
+name = "launcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+    "NSAccessibilityProtocols", "NSAlert", "NSAppearance", "NSApplication", "NSButton",
+    "NSCell", "NSColor", "NSControl", "NSAttributedString", "NSEvent", "NSFont", "NSFontDescriptor", "NSFontManager", "NSGraphics", "NSParagraphStyle", "NSImage", "NSImageCell",
+    "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen",
+    "NSText", "NSTextField", "NSTextInputClient", "NSTextView", "NSView",
+    "NSVisualEffectView", "NSWindow", "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSArray", "NSAttributedString", "NSBundle", "NSDictionary", "NSEnumerator", "NSError",
+    "NSFileManager", "NSGeometry", "NSNotification", "NSPathUtilities", "NSRange", "NSString", "NSURL",
+    "NSUserDefaults", "NSValue",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std", "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
+] }
+toml = "1"
+
+[profile.release]
+lto = "thin"
+strip = true

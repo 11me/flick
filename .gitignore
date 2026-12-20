@@ -1,0 +1,7 @@
+/target/
+.DS_Store
+/.board/
+/AGENTS.md
+/CLAUDE.md
+/mise.toml
+/.mise.toml
