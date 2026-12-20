@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#get-started">Get started</a> ·
+  <a href="#install-with-homebrew">Install with Homebrew</a> ·
   <a href="#keyboard-shortcuts">Keyboard shortcuts</a> ·
   <a href="#themes">Themes</a> ·
   <a href="config.example.toml">All settings</a>
