@@ -1,3 +1,4 @@
+use crate::config::Config;
 use crate::search::{Match, Name, Usage, fuzzy, query_letters};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -15,10 +16,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const SELF_BUNDLE_ID: &str = "local.launcher";
 
 pub struct App {
-    pub key: String,
+    bundle_id: Option<String>,
     pub name: Name,
     pub path: String,
     usage: Usage,
+    priority: usize,
+}
+
+impl App {
+    pub fn key(&self) -> &str {
+        self.bundle_id.as_deref().unwrap_or(&self.path)
+    }
 }
 
 pub struct ResultRow {
@@ -28,6 +36,7 @@ pub struct ResultRow {
 
 pub struct Catalog {
     apps: Vec<App>,
+    visible: Vec<usize>,
     icons: HashMap<String, Retained<NSImage>>,
     workspace: Retained<NSWorkspace>,
 }
@@ -36,43 +45,65 @@ impl Catalog {
     pub fn new() -> Self {
         Self {
             apps: Vec::new(),
+            visible: Vec::new(),
             icons: HashMap::new(),
             workspace: NSWorkspace::sharedWorkspace(),
         }
     }
 
-    pub fn replace_apps(&mut self, apps: Vec<App>, history: &History) {
+    pub fn replace_apps(&mut self, apps: Vec<App>, config: &Config, history: &History) {
         let paths: HashSet<_> = apps.iter().map(|app| &app.path).collect();
         self.icons.retain(|path, _| paths.contains(path));
         self.apps = apps;
-        self.update_usage(history);
+        self.prepare(config, history);
+    }
+
+    pub fn prepare(&mut self, config: &Config, history: &History) {
+        self.visible.clear();
+        for (index, app) in self.apps.iter_mut().enumerate() {
+            app.usage = history.get(app.key());
+            let matches = |entry: &String| {
+                app.name.order() == entry
+                    || app
+                        .bundle_id
+                        .as_deref()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(entry))
+            };
+            if config.hidden.iter().any(matches) {
+                continue;
+            }
+            app.priority = config
+                .priority
+                .iter()
+                .position(matches)
+                .unwrap_or(usize::MAX);
+            self.visible.push(index);
+        }
     }
 
     pub fn count(&self) -> usize {
-        self.apps.len()
+        self.visible.len()
     }
 
     pub fn search(&self, query: &str) -> Vec<ResultRow> {
         let now = timestamp();
         let query = query_letters(query);
         let mut matches = self
-            .apps
+            .visible
             .iter()
-            .enumerate()
-            .filter_map(|(app, entry)| {
+            .filter_map(|&app| {
                 Some(ResultRow {
                     app,
-                    matched: fuzzy(&entry.name, &query)?,
+                    matched: fuzzy(&self.app(app).name, &query)?,
                 })
             })
             .collect::<Vec<_>>();
         matches.sort_unstable_by(|left, right| {
             let a = self.app(left.app);
             let b = self.app(right.app);
-            right
-                .matched
-                .score
-                .cmp(&left.matched.score)
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| right.matched.score.cmp(&left.matched.score))
                 .then_with(|| b.usage.weight(now).cmp(&a.usage.weight(now)))
                 .then_with(|| a.name.order().cmp(b.name.order()))
                 .then_with(|| a.path.cmp(&b.path))
@@ -136,11 +167,9 @@ pub fn discover(home: &Path) -> Vec<App> {
             if agent(ns_string!("LSBackgroundOnly")) || bundle.executableURL().is_none() {
                 return None;
             }
-            let key = bundle
-                .bundleIdentifier()
-                .map(|id| id.to_string())
-                .unwrap_or_else(|| path.to_owned());
-            if key == SELF_BUNDLE_ID || !seen.insert(key.clone()) {
+            let bundle_id = bundle.bundleIdentifier().map(|id| id.to_string());
+            let key = bundle_id.as_deref().unwrap_or(path);
+            if key == SELF_BUNDLE_ID || !seen.insert(key.to_owned()) {
                 return None;
             }
             let name = bundle
@@ -154,10 +183,11 @@ pub fn discover(home: &Path) -> Vec<App> {
                 .unwrap_or_else(|| manager.displayNameAtPath(&native_path).to_string());
             let name = name.strip_suffix(".app").unwrap_or(&name);
             Some(App {
-                key,
+                bundle_id,
                 name: Name::new(name.to_owned()),
                 path: path.to_owned(),
                 usage: Usage::default(),
+                priority: usize::MAX,
             })
         })
         .collect()
@@ -258,17 +288,145 @@ impl History {
     }
 }
 
-impl Catalog {
-    pub fn update_usage(&mut self, usage: &History) {
-        for app in &mut self.apps {
-            app.usage = usage.get(&app.key);
-        }
-    }
-}
-
 fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::is_unique_prefix;
+
+    fn app(name: &str, bundle_id: &str) -> App {
+        App {
+            bundle_id: Some(bundle_id.to_owned()),
+            name: Name::new(name.to_owned()),
+            path: format!("/Applications/{name}.app"),
+            usage: Usage::default(),
+            priority: usize::MAX,
+        }
+    }
+
+    fn names<'a>(catalog: &'a Catalog, query: &str) -> Vec<&'a str> {
+        catalog
+            .search(query)
+            .iter()
+            .map(|row| catalog.app(row.app).name.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn orders_visible_matches_by_priority_then_score_and_history() {
+        let mut config = Config::default();
+        config.priority = ["com.test.iterm", "terminal", "iterm", "chess", "unknown"]
+            .map(String::from)
+            .into();
+        config.hidden.push("com.test.chess".into());
+        let mut history = History::default();
+        history.entries.insert(
+            "com.test.xterm".into(),
+            Usage {
+                launches: 3,
+                last_launch: timestamp(),
+            },
+        );
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("Terminal", "com.test.terminal"),
+                app("iTerm", "com.test.iTerm"),
+                app("Chess", "com.test.Chess"),
+                app("Term", "com.test.term"),
+                app("XTerm", "com.test.xterm"),
+            ],
+            &config,
+            &history,
+        );
+
+        assert_eq!(catalog.count(), 4);
+        assert_eq!(names(&catalog, ""), ["iTerm", "Terminal", "XTerm", "Term"]);
+        assert_eq!(
+            names(&catalog, "term"),
+            ["iTerm", "Terminal", "Term", "XTerm"]
+        );
+        assert_eq!(names(&catalog, "terminal"), ["Terminal"]);
+        assert!(names(&catalog, "Chess").is_empty());
+    }
+
+    #[test]
+    fn instant_considers_every_visible_fuzzy_match() {
+        let mut config = Config::default();
+        config.priority.push("terminal".into());
+        let history = History::default();
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("Terminal", "com.test.terminal"),
+                app("iTerm", "com.test.iterm"),
+            ],
+            &config,
+            &history,
+        );
+        let instant = |catalog: &Catalog, query| {
+            is_unique_prefix(
+                query,
+                catalog
+                    .search(query)
+                    .iter()
+                    .map(|row| &catalog.app(row.app).name),
+            )
+        };
+
+        assert!(!instant(&catalog, "TER"));
+        config.hidden.push("iterm".into());
+        catalog.prepare(&config, &history);
+        assert!(instant(&catalog, "TER"));
+        assert!(!instant(&catalog, ""));
+    }
+
+    #[test]
+    fn reloading_app_lists_restores_hidden_apps_with_history() {
+        let path =
+            std::env::temp_dir().join(format!("flick-app-lists-{}.toml", std::process::id()));
+        fs::write(
+            &path,
+            r#"
+priority = [" SAFARI ", "Finder", "safari", "unknown", " "]
+hidden = [" ÉDITEUR ", "éditeur", "Find", ""]
+"#,
+        )
+        .unwrap();
+        let config = Config::load(&path).unwrap();
+
+        let mut history = History::default();
+        history.entries.insert(
+            "com.test.editor".into(),
+            Usage {
+                launches: 1,
+                last_launch: timestamp(),
+            },
+        );
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("Finder", "com.test.finder"),
+                app("Safari", "com.test.safari"),
+                app("Éditeur", "com.test.editor"),
+            ],
+            &config,
+            &history,
+        );
+        assert_eq!(names(&catalog, ""), ["Safari", "Finder"]);
+
+        fs::write(&path, r#"priority = ["com.test.FINDER"]"#).unwrap();
+        let config = Config::load(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        catalog.prepare(&config, &history);
+
+        assert_eq!(catalog.count(), 3);
+        assert_eq!(names(&catalog, ""), ["Finder", "Éditeur", "Safari"]);
+    }
 }

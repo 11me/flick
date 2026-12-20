@@ -125,6 +125,8 @@ struct ColorOverrides {
 pub struct Config {
     pub hotkey: Shortcut,
     pub instant: bool,
+    pub priority: Vec<String>,
+    pub hidden: Vec<String>,
     pub theme: Theme,
     pub mode: Mode,
     pub width: f64,
@@ -206,6 +208,8 @@ impl Config {
         Self {
             hotkey,
             instant: boolean(Some(table), "instant", false),
+            priority: app_list(table, "priority"),
+            hidden: app_list(table, "hidden"),
             theme,
             mode,
             width: number(
@@ -284,6 +288,19 @@ impl Config {
         palette.border = colors.border.unwrap_or(palette.border);
         palette
     }
+}
+
+fn app_list(table: &Table, key: &str) -> Vec<String> {
+    table
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 fn string<'a>(table: Option<&'a Table>, key: &str) -> Option<&'a str> {

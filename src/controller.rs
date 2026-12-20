@@ -311,8 +311,11 @@ impl Controller {
         let selected_key = model
             .results
             .get(model.selection.index())
-            .map(|row| model.catalog.app(row.app).key.clone());
-        model.catalog.replace_apps(apps, &History::load());
+            .map(|row| model.catalog.app(row.app).key().to_owned());
+        let Model {
+            config, catalog, ..
+        } = &mut *model;
+        catalog.replace_apps(apps, config, &History::load());
         model.results.clear();
 
         if state.visible.get() {
@@ -322,7 +325,7 @@ impl Controller {
                 model
                     .results
                     .iter()
-                    .position(|row| model.catalog.app(row.app).key == key)
+                    .position(|row| model.catalog.app(row.app).key() == key)
             });
             if let Some(index) = selected {
                 model.selection.index = index;
@@ -348,10 +351,13 @@ impl Controller {
         self.refresh_catalog();
         {
             let mut model = state.model.borrow_mut();
-            model.catalog.update_usage(&History::load());
+            let Model {
+                config, catalog, ..
+            } = &mut *model;
+            catalog.prepare(config, &History::load());
             state
                 .view
-                .apply_config(&state.panel, &model.config, state.screen.get());
+                .apply_config(&state.panel, config, state.screen.get());
         }
         state.view.input.setStringValue(ns_string!(""));
         self.update_results();
@@ -458,7 +464,7 @@ impl Controller {
             let app = model.catalog.app(result.app);
             (
                 model.catalog.workspace(),
-                app.key.clone(),
+                app.key().to_owned(),
                 app.name.text.clone(),
                 app.path.clone(),
             )

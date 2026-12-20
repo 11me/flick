@@ -4,6 +4,11 @@
 hotkey = "cmd+space"
 # Launch as soon as typing a prefix leaves one matching app.
 # instant = true
+# Use exact app names or bundle IDs. Capitalization does not matter.
+# List matching priority apps first, in this order.
+# priority = ["Terminal", "Safari"]
+# Hide apps from all results, even if they are also listed in priority.
+# hidden = ["Chess"]
 
 [appearance]
 theme = "macos" # macos or omarchy

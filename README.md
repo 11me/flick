@@ -32,7 +32,21 @@ Apple has not notarized Flick. If macOS blocks it, [build from source](#build-an
 - Type `trm` to find Terminal. Leave the field empty to see recent and frequent apps.
 - Use **↑** and **↓** to select an app. Press **Return** to open it or **Esc** to cancel.
 
-**[Instant mode](https://tools.suckless.org/dmenu/patches/instant/)** (source builds) opens an app as soon as its name starts with your query and no other app matches. Fuzzy abbreviations still need **Return**. To enable it, put `instant = true` at the top of `~/.config/flick/config.toml`.
+### App preferences (source builds)
+
+Put these settings at the top of `~/.config/flick/config.toml`. Reopen the panel to apply changes.
+
+```toml
+instant = true
+priority = ["Terminal", "Safari"]
+hidden = ["Chess"]
+```
+
+- **[Instant](https://tools.suckless.org/dmenu/patches/instant/)** opens the only matching app if its name starts with what you typed.
+- **Priority** lists matching apps first, in your chosen order.
+- **Hidden** removes apps from results, even if they also have priority.
+
+Use an app name or bundle ID. Fuzzy abbreviations still need **Return**.
 
 ## Themes
 
