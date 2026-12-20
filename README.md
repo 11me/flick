@@ -1,75 +1,99 @@
-# Launcher
+<h1 align="center">Flick</h1>
 
-Launcher is a native macOS app launcher built with Rust and AppKit. It keeps app names in memory for fuzzy search. It searches apps only.
+<p align="center">
+  A small, native macOS launcher that searches only your apps.
+</p>
 
-## Build and run
+<p align="center">
+  <kbd>⌘ Space</kbd> &nbsp;→&nbsp; type <strong>ca</strong> &nbsp;→&nbsp; <kbd>Return</kbd> &nbsp;→&nbsp; Calendar
+</p>
 
-Install Rust with Cargo and the Xcode Command Line Tools. From the repository root, run the following commands.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-dark.png">
+    <img src="docs/screenshots/macos-light.png" width="686" alt="Flick with Calendar selected above Calculator, Claude, ChatGPT and Contacts. The letters c and a are highlighted in each name.">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="#keyboard-shortcuts">Keyboard shortcuts</a> ·
+  <a href="#themes">Themes</a> ·
+  <a href="config.example.toml">All settings</a>
+</p>
+
+## Why Flick?
+
+- **Type fewer letters.** A fuzzy search matches letters in order, even with gaps. Try `trm` for Terminal.
+- **Keep common apps close.** Flick ranks recent and frequent launches first when the field is empty. It also uses that history to break ties.
+- **Search while the app list updates.** Flick keeps names in memory and scans for new apps in the background.
+- **Keep your Dock clear.** Flick runs without a Dock icon. The native Rust and AppKit build for Apple Silicon is under 1 MB.
+- **Keep searches local.** Flick stores launch counts and times in macOS preferences. It needs no account or network connection.
+
+## Get started
+
+You need a Mac, Rust with Cargo, and the Xcode Command Line Tools.
 
 ```sh
+git clone https://github.com/11me/flick.git
+cd flick
 make app
-open target/release/Launcher.app
+open target/release/Flick.app
 ```
 
-The build creates a locally signed app for your Mac. Launcher runs in the background without a Dock icon.
+Press **Command + Space** to open Flick. Type part of an app name. Press **Return** to open the selected app or bring it forward.
 
-## Open an app
+> [!TIP]
+> If another app or macOS uses **Command + Space**, Flick tries **Option + Space** at startup.
+> To free the shortcut, open **System Settings → Keyboard → Keyboard Shortcuts**.
+> Check the shortcuts for Spotlight and Launchpad. Disable only the conflicting shortcut. Open Flick once with its current shortcut to apply the change.
 
-1. Press **Option + Space** to show the search field.
-2. Type part of an app name. For example, `gh` matches Ghostty.
-3. Use **↑** or **↓** to select an app. **Control + K** and **Control + J** also work.
-4. Press **Return** or click a result to open the app.
+## Keyboard shortcuts
 
-Press **Escape** to dismiss the panel. Press **Command + Q** while the panel is open to quit Launcher.
+| Key | Action |
+| --- | --- |
+| <kbd>⌘ Space</kbd> | Show or hide Flick |
+| <kbd>↓</kbd> or <kbd>Ctrl J</kbd> | Select the next match |
+| <kbd>↑</kbd> or <kbd>Ctrl K</kbd> | Select the previous match |
+| <kbd>Return</kbd> | Open the selected app |
+| <kbd>Esc</kbd> | Return to the previous window |
+| <kbd>⌘ Q</kbd> | Quit Flick while the panel is open |
 
-Launcher looks in the system and user Applications folders, including Utilities. It also includes Finder and apps in the CoreServices Applications folder.
+You can also click a result. The arrow keys move through every match, including results below the visible rows.
 
-Launcher scans for apps in the background at startup. If the last scan finished at least 15 seconds ago, opening the panel starts another scan. You can keep searching during the scan.
+## Themes
 
-Launcher stores launch counts and last launch times in local macOS preferences. It uses these to rank apps when the search field is empty or when matches have the same score.
+The default **macOS** theme follows your system appearance. **Omarchy** uses a compact layout, a monospace font, and a match count.
 
-## Configure Launcher
+<p align="center">
+  <img src="docs/screenshots/omarchy.png" width="520" alt="Flick in the dark Omarchy theme. Typing trm selects Terminal and highlights the matching letters in five apps.">
+</p>
 
-Launcher works without a configuration file. It reads `~/.config/launcher/config.toml` each time you show the panel. The [example configuration](config.example.toml) lists the available options.
-
-### Appearance
-
-The default `macos` theme follows the system appearance. For a compact dark panel with the Omarchy theme, use these settings.
+Flick works without a configuration file. To use the theme above, save this in `~/.config/flick/config.toml`.
 
 ```toml
 [appearance]
 theme = "omarchy"
 mode = "dark"
+max_results = 5
 ```
 
-Both themes support `auto`, `light`, and `dark` modes. Override only the settings you want to change. This example hides the icons and shows up to six results at a time. The arrow keys move through all matches.
+Open Flick again to load your changes. Both themes support `auto`, `light`, and `dark` modes.
 
-```toml
-[appearance]
-theme = "macos"
-show_icons = false
-max_results = 6
+The [example configuration](config.example.toml) covers fonts, colors, icons, window width, borders, shadows, and blur. To use **Option + Space**, put `hotkey = "option+space"` before the first section heading.
 
-[font]
-size = 15
+<details>
+<summary>Where does Flick find apps?</summary>
 
-[colors]
-selection = "#1862c6"
-selection_text = "#ffffff"
-```
+Flick scans the system and user Applications folders, including Utilities. It also includes Finder and apps in the CoreServices Applications folder.
 
-### Use Command + Space
+Flick scans at startup. Opening the panel starts a new scan if the last one finished at least 15 seconds ago.
 
-Launcher leaves Spotlight settings unchanged. To use **Command + Space**, first free the shortcut in **System Settings → Keyboard → Keyboard Shortcuts → Spotlight**.
+</details>
 
-Add the following line at the top of the configuration file, before any section heading.
+<details>
+<summary>Build and test</summary>
 
-```toml
-hotkey = "cmd+space"
-```
+Run `make check` for formatting, unit tests, and Clippy. Run `make app` to build and locally sign `target/release/Flick.app`.
 
-Press the current shortcut once to load the change. If the new shortcut is invalid, Launcher shows a warning and keeps the current shortcut. To restore the default shortcut, use `hotkey = "option+space"`.
-
-## Development
-
-Run `make check` to check formatting, run the unit tests, and run Clippy.
+</details>

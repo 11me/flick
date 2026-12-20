@@ -5,8 +5,8 @@ use toml::{Table, Value};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shortcut {
-    #[default]
     OptionSpace,
+    #[default]
     CommandSpace,
 }
 
@@ -26,7 +26,7 @@ impl Shortcut {
     pub fn label(self) -> &'static str {
         match self {
             Self::OptionSpace => "Option+Space",
-            Self::CommandSpace => "Cmd+Space",
+            Self::CommandSpace => "Command+Space",
         }
     }
 }
@@ -150,7 +150,7 @@ impl ConfigError {
     pub fn message(self) -> &'static str {
         match self {
             Self::Hotkey => {
-                "Invalid hotkey in Launcher config. Use \"Option+Space\" or \"Cmd+Space\"."
+                "Invalid hotkey in Flick config. Use \"Command+Space\" or \"Option+Space\"."
             }
             Self::Other(message) => message,
         }
@@ -168,14 +168,14 @@ impl Config {
         match fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
-            Err(_) => Err(ConfigError::Other("Could not read Launcher config.")),
+            Err(_) => Err(ConfigError::Other("Could not read Flick config.")),
         }
     }
 
     fn parse(text: &str) -> Result<Self, ConfigError> {
         let table = text
             .parse::<Table>()
-            .map_err(|_| ConfigError::Other("Invalid TOML in Launcher config."))?;
+            .map_err(|_| ConfigError::Other("Invalid TOML in Flick config."))?;
         let hotkey = match table.get("hotkey") {
             None => Shortcut::default(),
             Some(value) => value
@@ -316,7 +316,7 @@ mod tests {
     fn applies_theme_defaults_and_overrides() {
         let config = Config::parse(
             r##"
-hotkey = "Cmd+Space"
+hotkey = "Option+Space"
 [appearance]
 theme = "omarchy"
 mode = "dark"
@@ -326,7 +326,7 @@ match = "#0102ab"
 "##,
         )
         .unwrap();
-        assert_eq!(config.hotkey, Shortcut::CommandSpace);
+        assert_eq!(config.hotkey, Shortcut::OptionSpace);
         assert_eq!(config.width, 520.0);
         assert_eq!(config.font_family, "Menlo");
         assert!(config.blur);
@@ -349,7 +349,7 @@ selection = "bad"
 "#,
         )
         .unwrap();
-        assert_eq!(config.hotkey, Shortcut::OptionSpace);
+        assert_eq!(config.hotkey, Shortcut::CommandSpace);
         assert_eq!(config.width, 640.0);
         assert_eq!(config.max_results, 30);
         assert!(config.show_icons);
@@ -371,7 +371,9 @@ selection = "bad"
     }
 
     #[test]
-    fn example_is_valid() {
-        Config::parse(include_str!("../config.example.toml")).unwrap();
+    fn default_and_example_use_command_space() {
+        assert_eq!(Config::default().hotkey, Shortcut::CommandSpace);
+        let example = Config::parse(include_str!("../config.example.toml")).unwrap();
+        assert_eq!(example.hotkey, Shortcut::CommandSpace);
     }
 }

@@ -23,7 +23,7 @@ fn main() -> ExitCode {
             Err(status) => {
                 controller::alert(
                     mtm,
-                    "Launcher could not start",
+                    "Flick could not start",
                     &format!("Could not install the shortcut handler (macOS error {status})."),
                 );
                 return ExitCode::FAILURE;
@@ -45,7 +45,7 @@ fn install_menu(app: &NSApplication, mtm: MainThreadMarker) {
     // These actions use AppKit's responder chain.
     unsafe {
         app_menu.addItemWithTitle_action_keyEquivalent(
-            ns_string!("Quit Launcher"),
+            ns_string!("Quit Flick"),
             Some(objc2::sel!(terminate:)),
             ns_string!("q"),
         )

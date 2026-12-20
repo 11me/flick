@@ -158,7 +158,7 @@ impl Controller {
     pub fn install_startup_shortcut(&self) -> bool {
         let state = self.ivars();
         let mut invalid_hotkey = None;
-        match Config::load(&state.home.join(".config/launcher/config.toml")) {
+        match Config::load(&state.home.join(".config/flick/config.toml")) {
             Ok(config) => state.model.borrow_mut().config = config,
             Err(ConfigError::Hotkey) => {
                 state.invalid_config.set(Some(ConfigError::Hotkey));
@@ -167,22 +167,24 @@ impl Controller {
             Err(error) => eprintln!("{} Using default settings.", error.message()),
         }
         let desired = state.model.borrow().config.hotkey;
-        match Registration::new(desired) {
+        let registration = Registration::new(desired).map_err(|message| match invalid_hotkey {
+            Some(error) => format!("{error}\n\n{message}"),
+            None => message,
+        });
+        match registration {
             Ok(registration) => {
                 state.registration.replace(Some(registration));
                 if let Some(message) = invalid_hotkey {
-                    self.shortcut_error(&format!("{message}\n\nLauncher is using Option+Space."));
+                    self.shortcut_error(message);
                 }
                 true
             }
-            Err(message) if desired != Shortcut::default() => {
+            Err(message) if desired != Shortcut::OptionSpace => {
                 state.failed_shortcut.set(Some(desired));
-                match Registration::new(Shortcut::default()) {
+                match Registration::new(Shortcut::OptionSpace) {
                     Ok(registration) => {
                         state.registration.replace(Some(registration));
-                        self.shortcut_error(&format!(
-                            "{message}\n\nLauncher is using Option+Space."
-                        ));
+                        self.shortcut_error(&message);
                         true
                     }
                     Err(fallback) => {
@@ -192,9 +194,6 @@ impl Controller {
                 }
             }
             Err(message) => {
-                let message = invalid_hotkey
-                    .map(|error| format!("{error}\n\n{message}"))
-                    .unwrap_or(message);
                 self.shortcut_error(&message);
                 false
             }
@@ -203,15 +202,13 @@ impl Controller {
 
     fn reload_config(&self) -> bool {
         let state = self.ivars();
-        let config = match Config::load(&state.home.join(".config/launcher/config.toml")) {
+        let config = match Config::load(&state.home.join(".config/flick/config.toml")) {
             Ok(config) => config,
             Err(error) => {
                 if state.invalid_config.replace(Some(error)) != Some(error) {
                     let message = error.message();
                     if error == ConfigError::Hotkey {
-                        self.shortcut_error(&format!(
-                            "{message}\n\nLauncher is keeping the current shortcut."
-                        ));
+                        self.shortcut_error(message);
                         return false;
                     }
                     eprintln!("{message} Keeping the last working settings.");
@@ -238,15 +235,7 @@ impl Controller {
             }
             Err(message) => {
                 if state.failed_shortcut.replace(Some(desired)) != Some(desired) {
-                    let current = state
-                        .registration
-                        .borrow()
-                        .as_ref()
-                        .map(|value| value.shortcut.label());
-                    let detail = current.map_or(message.clone(), |label| {
-                        format!("{message}\n\nLauncher is still using {label}.")
-                    });
-                    self.shortcut_error(&detail);
+                    self.shortcut_error(&message);
                     return false;
                 }
             }
@@ -255,9 +244,20 @@ impl Controller {
     }
 
     fn shortcut_error(&self, message: &str) {
-        self.ivars().reporting_error.set(true);
-        alert(self.mtm(), "Launcher shortcut unavailable", message);
-        self.ivars().reporting_error.set(false);
+        let state = self.ivars();
+        let current = state
+            .registration
+            .borrow()
+            .as_ref()
+            .map(|registration| registration.shortcut.label());
+        let detail = current.map(|label| format!("{message}\n\nFlick is using {label}."));
+        state.reporting_error.set(true);
+        alert(
+            self.mtm(),
+            "Flick shortcut unavailable",
+            detail.as_deref().unwrap_or(message),
+        );
+        state.reporting_error.set(false);
     }
 
     pub fn handle_shortcut(&self, id: u32) {
@@ -455,7 +455,7 @@ impl Controller {
                     let message = format!("Could not open {name}\n{detail}");
                     dispatch2::DispatchQueue::main().exec_async(move || {
                         if let Some(mtm) = MainThreadMarker::new() {
-                            alert(mtm, "Launcher could not open the app", &message);
+                            alert(mtm, "Flick could not open the app", &message);
                         }
                     });
                 }
@@ -476,7 +476,7 @@ pub fn alert(mtm: MainThreadMarker, title: &str, detail: &str) {
     } else {
         NSWorkspace::sharedWorkspace().frontmostApplication()
     };
-    #[allow(deprecated)] // The alert may need to come forward when Launcher is inactive.
+    #[allow(deprecated)] // The alert may need to come forward when Flick is inactive.
     app.activateIgnoringOtherApps(true);
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(title));

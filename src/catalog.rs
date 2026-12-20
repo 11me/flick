@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const LAUNCHER_ID: &str = "local.launcher";
+// Keep the original bundle identifier in Info.plist to preserve saved launch history.
+const SELF_BUNDLE_ID: &str = "local.launcher";
 
 pub struct App {
     pub key: String,
@@ -139,7 +140,7 @@ pub fn discover(home: &Path) -> Vec<App> {
                 .bundleIdentifier()
                 .map(|id| id.to_string())
                 .unwrap_or_else(|| path.to_owned());
-            if key == LAUNCHER_ID || !seen.insert(key.clone()) {
+            if key == SELF_BUNDLE_ID || !seen.insert(key.clone()) {
                 return None;
             }
             let name = bundle

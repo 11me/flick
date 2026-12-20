@@ -92,7 +92,7 @@ impl Panel {
             ]
         };
         unsafe { panel.setReleasedWhenClosed(false) };
-        panel.setTitle(ns_string!("Launcher"));
+        panel.setTitle(ns_string!("Flick"));
         panel.setFloatingPanel(true);
         panel.setBecomesKeyOnlyIfNeeded(false);
         panel.setHidesOnDeactivate(false);

@@ -1,6 +1,7 @@
-# Copy to ~/.config/launcher/config.toml.
-# Set "cmd+space" after freeing the shortcut in macOS Keyboard Shortcuts.
-hotkey = "option+space"
+# Copy to ~/.config/flick/config.toml.
+# Free Command+Space in macOS Keyboard Shortcuts if Spotlight uses it.
+# Set "option+space" to use Option+Space instead.
+hotkey = "cmd+space"
 
 [appearance]
 theme = "macos" # macos or omarchy

@@ -146,10 +146,13 @@ impl Registration {
                 &mut handle, // kEventHotKeyExclusive
             )
         };
-        NonNull::new(handle).filter(|_| status == 0)
+        NonNull::new(handle)
+            .filter(|_| status == 0)
             .map(|handle| Self { shortcut, handle })
             .ok_or_else(|| match status {
-                ALREADY_REGISTERED => format!("{label} is in use by another app. Choose another shortcut in Launcher’s config."),
+                ALREADY_REGISTERED => format!(
+                    "{label} is in use by another app. Choose another shortcut in Flick’s config."
+                ),
                 _ => format!("Could not register {label} (macOS error {status})."),
             })
     }
