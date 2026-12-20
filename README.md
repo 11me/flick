@@ -24,6 +24,8 @@ brew install --cask 11me/tap/flick-launcher
 open "/Applications/Flick Launcher.app"
 ```
 
+To update, run `brew upgrade --cask 11me/tap/flick-launcher`.
+
 Apple has not notarized Flick. If macOS blocks it, [build from source](#build-and-test).
 
 ## Use Flick
@@ -32,7 +34,7 @@ Apple has not notarized Flick. If macOS blocks it, [build from source](#build-an
 - Type `trm` to find Terminal. Leave the field empty to see recent and frequent apps.
 - Use **↑** and **↓** to select an app. Press **Return** to open it or **Esc** to cancel.
 
-### App preferences (source builds)
+### App preferences
 
 Put these settings at the top of `~/.config/flick/config.toml`. Reopen the panel to apply changes.
 
@@ -42,11 +44,11 @@ priority = ["Terminal", "Safari"]
 hidden = ["Chess"]
 ```
 
-- **[Instant](https://tools.suckless.org/dmenu/patches/instant/)** opens the only matching app if its name starts with what you typed.
+- **[Instant](https://tools.suckless.org/dmenu/patches/instant/)** skips **Return** when only one app matches and its name starts with what you typed.
 - **Priority** lists matching apps first, in your chosen order.
 - **Hidden** removes apps from results, even if they also have priority.
 
-Use an app name or bundle ID. Fuzzy abbreviations still need **Return**.
+Use app names or bundle IDs. Fuzzy abbreviations like `trm` still need **Return**.
 
 ## Themes
 
