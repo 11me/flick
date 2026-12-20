@@ -32,14 +32,22 @@
 
 ## Get started
 
-You need a Mac, Rust with Cargo, and the Xcode Command Line Tools.
+### Install with Homebrew
+
+The [Apple Silicon release](https://github.com/11me/flick/releases/latest) requires macOS 12 or later. Install it from the [11me tap](https://github.com/11me/homebrew-tap).
 
 ```sh
-git clone https://github.com/11me/flick.git
-cd flick
-make app
-open target/release/Flick.app
+brew install --cask 11me/tap/flick-launcher
+open "/Applications/Flick Launcher.app"
 ```
+
+Use the full cask name. The Homebrew cask named `flick` installs a different app.
+
+> [!IMPORTANT]
+> Flick 0.1.0 has an ad hoc signature. Apple has not notarized it, so Gatekeeper may block the downloaded app.
+> If that happens, [build Flick locally](#build-and-test) or read [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
+
+### Open an app
 
 Press **Command + Space** to open Flick. Type part of an app name. Press **Return** to open the selected app or bring it forward.
 
@@ -91,9 +99,15 @@ Flick scans at startup. Opening the panel starts a new scan if the last one fini
 
 </details>
 
-<details>
-<summary>Build and test</summary>
+## Build and test
 
-Run `make check` for formatting, unit tests, and Clippy. Run `make app` to build and locally sign `target/release/Flick.app`.
+You need a Mac, Rust with Cargo, and the Xcode Command Line Tools.
 
-</details>
+```sh
+git clone https://github.com/11me/flick.git
+cd flick
+make app
+open target/release/Flick.app
+```
+
+Run `make check` for formatting, unit tests, and Clippy. The `make app` command builds and locally signs `target/release/Flick.app`.
