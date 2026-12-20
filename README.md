@@ -22,7 +22,11 @@ The build creates a locally signed app for your Mac. Launcher runs in the backgr
 
 Press **Escape** to dismiss the panel. Press **Command + Q** while the panel is open to quit Launcher.
 
-Launcher looks in the system and user Applications folders, including Utilities. It also includes Finder and apps in the CoreServices Applications folder. It stores launch counts and last launch times in local macOS preferences. It uses these to rank apps when the search field is empty or when matches have the same score.
+Launcher looks in the system and user Applications folders, including Utilities. It also includes Finder and apps in the CoreServices Applications folder.
+
+Launcher scans for apps in the background at startup. If the last scan finished at least 15 seconds ago, opening the panel starts another scan. You can keep searching during the scan.
+
+Launcher stores launch counts and last launch times in local macOS preferences. It uses these to rank apps when the search field is empty or when matches have the same score.
 
 ## Configure Launcher
 
@@ -38,7 +42,7 @@ theme = "omarchy"
 mode = "dark"
 ```
 
-Both themes support `auto`, `light`, and `dark` modes. Override only the settings you want to change. This example hides the icons and shows up to six results.
+Both themes support `auto`, `light`, and `dark` modes. Override only the settings you want to change. This example hides the icons and shows up to six results at a time. The arrow keys move through all matches.
 
 ```toml
 [appearance]
@@ -64,7 +68,7 @@ Add the following line at the top of the configuration file, before any section 
 hotkey = "cmd+space"
 ```
 
-Press the current shortcut once to load the change. To restore the default shortcut, use `hotkey = "option+space"`.
+Press the current shortcut once to load the change. If the new shortcut is invalid, Launcher shows a warning and keeps the current shortcut. To restore the default shortcut, use `hotkey = "option+space"`.
 
 ## Development
 

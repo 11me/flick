@@ -1,9 +1,10 @@
-use crate::catalog::{Catalog, History, ResultRow};
-use crate::config::{Config, Shortcut};
+use crate::catalog::{App, Catalog, History, ResultRow, discover};
+use crate::config::{Config, ConfigError, Shortcut};
 use crate::hotkey::Registration;
 use crate::view::{Panel, Results, View};
 use block2::RcBlock;
-use objc2::rc::{Retained, Weak};
+use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound};
+use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
@@ -15,13 +16,52 @@ use objc2_foundation::{
     NSString, NSURL, ns_string,
 };
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy)]
+enum Discovery {
+    NotStarted,
+    Running,
+    Finished(Instant),
+}
+
+#[derive(Default)]
+pub struct Selection {
+    index: usize,
+    first_visible: usize,
+}
+
+impl Selection {
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    fn move_by(&mut self, delta: isize, count: usize) {
+        self.index = (self.index as isize + delta).rem_euclid(count as isize) as usize;
+    }
+
+    pub fn visible_range(&mut self, count: usize, visible: usize) -> Range<usize> {
+        if visible == 0 {
+            self.first_visible = 0;
+            return 0..0;
+        }
+        self.first_visible = self
+            .first_visible
+            .clamp((self.index + 1).saturating_sub(visible), self.index)
+            .min(count - visible);
+        self.first_visible..self.first_visible + visible
+    }
+}
 
 struct Model {
     config: Config,
     catalog: Catalog,
     results: Vec<ResultRow>,
-    selected: usize,
+    selection: Selection,
 }
 
 pub struct ControllerIvars {
@@ -30,10 +70,10 @@ pub struct ControllerIvars {
     panel: Retained<Panel>,
     home: PathBuf,
     screen: Cell<NSRect>,
-    limit: Cell<usize>,
+    discovery: Cell<Discovery>,
     visible: Cell<bool>,
     reporting_error: Cell<bool>,
-    invalid_config: Cell<bool>,
+    invalid_config: Cell<Option<ConfigError>>,
     registration: RefCell<Option<Registration>>,
     failed_shortcut: Cell<Option<Shortcut>>,
 }
@@ -68,7 +108,10 @@ define_class!(
     impl Controller {
         #[unsafe(method(launchRow:))]
         fn launch_row(&self, row: &objc2_app_kit::NSButton) {
-            self.launch(row.tag() as usize);
+            // Discovery can replace rows while AppKit is tracking a click.
+            if row.window().is_some() {
+                self.launch(row.tag() as usize);
+            }
         }
     }
 );
@@ -78,27 +121,21 @@ impl Controller {
         let home = PathBuf::from(objc2_foundation::NSHomeDirectory().to_string());
         let panel = Panel::new(mtm);
         let view = View::new(mtm, &panel);
-        let config =
-            Config::load(&home.join(".config/launcher/config.toml")).unwrap_or_else(|message| {
-                eprintln!("{message} Using default settings.");
-                Config::default()
-            });
-        let catalog = Catalog::new(&home, &History::load());
         let ivars = ControllerIvars {
             model: RefCell::new(Model {
-                config,
-                catalog,
+                config: Config::default(),
+                catalog: Catalog::new(),
                 results: Vec::new(),
-                selected: 0,
+                selection: Selection::default(),
             }),
             view,
             panel,
             home,
             screen: Cell::new(NSRect::new(NSPoint::ZERO, NSSize::new(640.0, 480.0))),
-            limit: Cell::new(0),
+            discovery: Cell::new(Discovery::NotStarted),
             visible: Cell::new(false),
             reporting_error: Cell::new(false),
-            invalid_config: Cell::new(false),
+            invalid_config: Cell::new(None),
             registration: RefCell::new(None),
             failed_shortcut: Cell::new(None),
         };
@@ -120,10 +157,22 @@ impl Controller {
 
     pub fn install_startup_shortcut(&self) -> bool {
         let state = self.ivars();
+        let mut invalid_hotkey = None;
+        match Config::load(&state.home.join(".config/launcher/config.toml")) {
+            Ok(config) => state.model.borrow_mut().config = config,
+            Err(ConfigError::Hotkey) => {
+                state.invalid_config.set(Some(ConfigError::Hotkey));
+                invalid_hotkey = Some(ConfigError::Hotkey.message());
+            }
+            Err(error) => eprintln!("{} Using default settings.", error.message()),
+        }
         let desired = state.model.borrow().config.hotkey;
         match Registration::new(desired) {
             Ok(registration) => {
                 state.registration.replace(Some(registration));
+                if let Some(message) = invalid_hotkey {
+                    self.shortcut_error(&format!("{message}\n\nLauncher is using Option+Space."));
+                }
                 true
             }
             Err(message) if desired != Shortcut::default() => {
@@ -143,6 +192,9 @@ impl Controller {
                 }
             }
             Err(message) => {
+                let message = invalid_hotkey
+                    .map(|error| format!("{error}\n\n{message}"))
+                    .unwrap_or(message);
                 self.shortcut_error(&message);
                 false
             }
@@ -153,14 +205,21 @@ impl Controller {
         let state = self.ivars();
         let config = match Config::load(&state.home.join(".config/launcher/config.toml")) {
             Ok(config) => config,
-            Err(message) => {
-                if !state.invalid_config.replace(true) {
+            Err(error) => {
+                if state.invalid_config.replace(Some(error)) != Some(error) {
+                    let message = error.message();
+                    if error == ConfigError::Hotkey {
+                        self.shortcut_error(&format!(
+                            "{message}\n\nLauncher is keeping the current shortcut."
+                        ));
+                        return false;
+                    }
                     eprintln!("{message} Keeping the last working settings.");
                 }
                 return true;
             }
         };
-        state.invalid_config.set(false);
+        state.invalid_config.set(None);
         let desired = config.hotkey;
         state.model.borrow_mut().config = config;
         if state
@@ -219,6 +278,62 @@ impl Controller {
         }
     }
 
+    pub fn refresh_catalog(&self) {
+        let state = self.ivars();
+        match state.discovery.get() {
+            Discovery::Running => return,
+            Discovery::Finished(at) if at.elapsed() < REFRESH_INTERVAL => return,
+            Discovery::NotStarted | Discovery::Finished(_) => {}
+        }
+        state.discovery.set(Discovery::Running);
+
+        let home = state.home.clone();
+        let controller =
+            MainThreadBound::new(state.panel.ivars().get().unwrap().clone(), self.mtm());
+        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::Default,
+        ))
+        .exec_async(move || {
+            let apps = autoreleasepool(|_| discover(&home));
+            DispatchQueue::main().exec_async(move || {
+                let mtm = MainThreadMarker::new().unwrap();
+                if let Some(controller) = controller.get(mtm).load() {
+                    controller.finish_discovery(apps);
+                }
+            });
+        });
+    }
+
+    fn finish_discovery(&self, apps: Vec<App>) {
+        let state = self.ivars();
+        state.discovery.set(Discovery::Finished(Instant::now()));
+        let mut model = state.model.borrow_mut();
+        let selected_key = model
+            .results
+            .get(model.selection.index())
+            .map(|row| model.catalog.app(row.app).key.clone());
+        model.catalog.replace_apps(apps, &History::load());
+        model.results.clear();
+
+        if state.visible.get() {
+            let query = state.view.input.stringValue().to_string();
+            model.results = model.catalog.search(&query);
+            let selected = selected_key.and_then(|key| {
+                model
+                    .results
+                    .iter()
+                    .position(|row| model.catalog.app(row.app).key == key)
+            });
+            if let Some(index) = selected {
+                model.selection.index = index;
+            } else {
+                model.selection = Selection::default();
+            }
+            drop(model);
+            self.render(&query);
+        }
+    }
+
     fn show(&self) {
         let state = self.ivars();
         let mtm = self.mtm();
@@ -230,11 +345,10 @@ impl Controller {
             state.screen.set(screen.visibleFrame());
         }
 
-        let history = History::load();
+        self.refresh_catalog();
         {
             let mut model = state.model.borrow_mut();
-            model.catalog.refresh(&state.home, &history);
-            model.catalog.update_usage(&history);
+            model.catalog.update_usage(&History::load());
             state
                 .view
                 .apply_config(&state.panel, &model.config, state.screen.get());
@@ -261,20 +375,20 @@ impl Controller {
         {
             let mut model = state.model.borrow_mut();
             model.results = model.catalog.search(&query);
-            model.selected = 0;
+            model.selection = Selection::default();
         }
         self.render(&query);
     }
 
     pub fn move_selection(&self, delta: isize) {
         let state = self.ivars();
-        let count = state.limit.get();
-        if count == 0 {
-            return;
-        }
         {
             let mut model = state.model.borrow_mut();
-            model.selected = (model.selected as isize + delta).rem_euclid(count as isize) as usize;
+            let count = model.results.len();
+            if count == 0 {
+                return;
+            }
+            model.selection.move_by(delta, count);
         }
         self.render(&state.view.input.stringValue().to_string());
     }
@@ -286,34 +400,37 @@ impl Controller {
             config,
             catalog,
             results,
-            selected,
+            selection,
         } = &mut *model;
         let data = Results {
             catalog,
             rows: results,
-            selected: *selected,
+            selection,
             query,
             max_rows: config.max_results,
+            discovering: matches!(state.discovery.get(), Discovery::Running),
         };
-        let count = state
+        state
             .view
             .render(&state.panel, data, state.screen.get(), self);
-        state.limit.set(count);
     }
 
     pub fn launch_selected(&self) {
-        let selected = self.ivars().model.borrow().selected;
+        let selected = self.ivars().model.borrow().selection.index();
         self.launch(selected);
     }
 
     fn launch(&self, index: usize) {
         let state = self.ivars();
-        if !state.visible.get() || index >= state.limit.get() {
+        if !state.visible.get() {
             return;
         }
         let (workspace, key, name, path) = {
             let model = state.model.borrow();
-            let app = model.catalog.app(model.results[index].app);
+            let Some(result) = model.results.get(index) else {
+                return;
+            };
+            let app = model.catalog.app(result.app);
             (
                 model.catalog.workspace(),
                 app.key.clone(),
@@ -369,5 +486,35 @@ pub fn alert(mtm: MainThreadMarker, title: &str, detail: &str) {
         && let Some(previous) = previous
     {
         previous.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+
+    #[test]
+    fn walks_past_visible_rows_and_wraps_at_all_matches() {
+        let mut selection = Selection::default();
+        assert_eq!(selection.visible_range(6, 3), 0..3);
+
+        for index in 1..6 {
+            selection.move_by(1, 6);
+            assert_eq!(selection.index(), index);
+            assert!(selection.visible_range(6, 3).contains(&index));
+        }
+        assert_eq!(selection.visible_range(6, 3), 3..6);
+
+        selection.move_by(1, 6);
+        assert_eq!(selection.index(), 0);
+        assert_eq!(selection.visible_range(6, 3), 0..3);
+
+        selection.move_by(-1, 6);
+        assert_eq!(selection.index(), 5);
+        assert_eq!(selection.visible_range(6, 3), 3..6);
+        selection.move_by(-1, 6);
+        assert_eq!(selection.visible_range(6, 3), 3..6);
+        selection.move_by(-2, 6);
+        assert_eq!(selection.visible_range(6, 3), 2..5);
     }
 }

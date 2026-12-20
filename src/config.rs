@@ -140,26 +140,53 @@ pub struct Config {
     colors: ColorOverrides,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    Hotkey,
+    Other(&'static str),
+}
+
+impl ConfigError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Hotkey => {
+                "Invalid hotkey in Launcher config. Use \"Option+Space\" or \"Cmd+Space\"."
+            }
+            Self::Other(message) => message,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
-        Self::from_table(&Table::new())
+        Self::from_table(&Table::new(), Shortcut::default())
     }
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Self, &'static str> {
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text).map_err(|_| "Invalid TOML in Launcher config."),
+            Ok(text) => Self::parse(&text),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
-            Err(_) => Err("Could not read Launcher config."),
+            Err(_) => Err(ConfigError::Other("Could not read Launcher config.")),
         }
     }
 
-    fn parse(text: &str) -> Result<Self, toml::de::Error> {
-        Ok(Self::from_table(&text.parse::<Table>()?))
+    fn parse(text: &str) -> Result<Self, ConfigError> {
+        let table = text
+            .parse::<Table>()
+            .map_err(|_| ConfigError::Other("Invalid TOML in Launcher config."))?;
+        let hotkey = match table.get("hotkey") {
+            None => Shortcut::default(),
+            Some(value) => value
+                .as_str()
+                .and_then(Shortcut::parse)
+                .ok_or(ConfigError::Hotkey)?,
+        };
+        Ok(Self::from_table(&table, hotkey))
     }
 
-    fn from_table(table: &Table) -> Self {
+    fn from_table(table: &Table, hotkey: Shortcut) -> Self {
         let appearance = table.get("appearance").and_then(Value::as_table);
         let font = table.get("font").and_then(Value::as_table);
         let colors = table.get("colors").and_then(Value::as_table);
@@ -176,9 +203,7 @@ impl Config {
         let macos = theme == Theme::Macos;
 
         Self {
-            hotkey: string(Some(table), "hotkey")
-                .and_then(Shortcut::parse)
-                .unwrap_or_default(),
+            hotkey,
             theme,
             mode,
             width: number(
@@ -310,10 +335,9 @@ match = "#0102ab"
     }
 
     #[test]
-    fn falls_back_for_invalid_values_and_limits_geometry() {
+    fn falls_back_for_invalid_appearance_values_and_limits_geometry() {
         let config = Config::parse(
             r#"
-hotkey = "invalid"
 [appearance]
 width = nan
 max_results = 900
@@ -332,6 +356,18 @@ selection = "bad"
         assert_eq!(config.font_size, 10.0);
         assert_eq!(config.palette(false).selection, Color(0x0063e1));
         assert!(Config::parse("[appearance").is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_hotkey_text_and_types() {
+        for text in [
+            r#"hotkey = "invalid""#,
+            r#"hotkey = "Cmd+Enter""#,
+            "hotkey = 1",
+            "hotkey = { key = 'space' }",
+        ] {
+            assert!(matches!(Config::parse(text), Err(ConfigError::Hotkey)));
+        }
     }
 
     #[test]

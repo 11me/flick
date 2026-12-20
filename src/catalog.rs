@@ -9,16 +9,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 const LAUNCHER_ID: &str = "local.launcher";
 
 pub struct App {
     pub key: String,
     pub name: Name,
     pub path: String,
-    icon: Option<Retained<NSImage>>,
     usage: Usage,
 }
 
@@ -29,33 +27,24 @@ pub struct ResultRow {
 
 pub struct Catalog {
     apps: Vec<App>,
+    icons: HashMap<String, Retained<NSImage>>,
     workspace: Retained<NSWorkspace>,
-    refreshed: Instant,
 }
 
 impl Catalog {
-    pub fn new(home: &Path, usage: &History) -> Self {
+    pub fn new() -> Self {
         Self {
-            apps: discover(home, usage),
+            apps: Vec::new(),
+            icons: HashMap::new(),
             workspace: NSWorkspace::sharedWorkspace(),
-            refreshed: Instant::now(),
         }
     }
 
-    pub fn refresh(&mut self, home: &Path, usage: &History) {
-        if self.refreshed.elapsed() < REFRESH_INTERVAL {
-            return;
-        }
-        let mut icons = self
-            .apps
-            .iter_mut()
-            .filter_map(|app| Some((app.path.clone(), app.icon.take()?)))
-            .collect::<HashMap<_, _>>();
-        self.apps = discover(home, usage);
-        for app in &mut self.apps {
-            app.icon = icons.remove(&app.path);
-        }
-        self.refreshed = Instant::now();
+    pub fn replace_apps(&mut self, apps: Vec<App>, history: &History) {
+        let paths: HashSet<_> = apps.iter().map(|app| &app.path).collect();
+        self.icons.retain(|path, _| paths.contains(path));
+        self.apps = apps;
+        self.update_usage(history);
     }
 
     pub fn count(&self) -> usize {
@@ -95,10 +84,13 @@ impl Catalog {
     }
 
     pub fn icon(&mut self, index: usize) -> Retained<NSImage> {
-        let app = &mut self.apps[index];
-        app.icon
-            .get_or_insert_with(|| self.workspace.iconForFile(&NSString::from_str(&app.path)))
-            .clone()
+        let path = &self.apps[index].path;
+        if let Some(icon) = self.icons.get(path) {
+            return icon.clone();
+        }
+        let icon = self.workspace.iconForFile(&NSString::from_str(path));
+        self.icons.insert(path.clone(), icon.clone());
+        icon
     }
 
     pub fn workspace(&self) -> Retained<NSWorkspace> {
@@ -106,7 +98,7 @@ impl Catalog {
     }
 }
 
-fn discover(home: &Path, usage: &History) -> Vec<App> {
+pub fn discover(home: &Path) -> Vec<App> {
     let mut paths = Vec::new();
     for root in [
         home.join("Applications"),
@@ -121,7 +113,7 @@ fn discover(home: &Path, usage: &History) -> Vec<App> {
     // Finder is the user-facing application in CoreServices itself.
     paths.push(PathBuf::from("/System/Library/CoreServices/Finder.app"));
 
-    let manager = NSFileManager::defaultManager();
+    let manager = NSFileManager::new();
     let mut seen = HashSet::new();
     paths
         .into_iter()
@@ -161,11 +153,10 @@ fn discover(home: &Path, usage: &History) -> Vec<App> {
                 .unwrap_or_else(|| manager.displayNameAtPath(&native_path).to_string());
             let name = name.strip_suffix(".app").unwrap_or(&name);
             Some(App {
-                usage: usage.get(&key),
                 key,
                 name: Name::new(name.to_owned()),
                 path: path.to_owned(),
-                icon: None,
+                usage: Usage::default(),
             })
         })
         .collect()

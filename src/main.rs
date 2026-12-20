@@ -32,6 +32,7 @@ fn main() -> ExitCode {
         if !controller.install_startup_shortcut() {
             return ExitCode::FAILURE;
         }
+        controller.refresh_catalog();
         app.run();
         ExitCode::SUCCESS
     })

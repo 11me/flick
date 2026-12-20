@@ -1,6 +1,6 @@
 use crate::catalog::{Catalog, ResultRow};
 use crate::config::{Color, Config, Mode, Theme};
-use crate::controller::Controller;
+use crate::controller::{Controller, Selection};
 use objc2::rc::{Retained, Weak};
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
@@ -184,9 +184,10 @@ struct Style {
 pub struct Results<'a> {
     pub catalog: &'a mut Catalog,
     pub rows: &'a [ResultRow],
-    pub selected: usize,
+    pub selection: &'a mut Selection,
     pub query: &'a str,
     pub max_rows: usize,
+    pub discovering: bool,
 }
 
 impl View {
@@ -425,10 +426,10 @@ impl View {
         data: Results<'_>,
         screen: NSRect,
         controller: &Controller,
-    ) -> usize {
+    ) {
         let style = self.style.borrow();
         let Some(style) = style.as_ref() else {
-            return 0;
+            return;
         };
         let mtm = panel.mtm();
         let top_margin = (screen.size.height * 0.21).round();
@@ -466,13 +467,15 @@ impl View {
             )));
         }
 
+        let rows = data.selection.visible_range(data.rows.len(), visible);
         let mut subviews: Vec<Retained<NSView>> = Vec::with_capacity(visible.max(1));
-        for (i, result) in data.rows.iter().take(visible).enumerate() {
+        for (slot, index) in rows.enumerate() {
+            let result = &data.rows[index];
             let app_icon = (style.icon > 0.0).then(|| data.catalog.icon(result.app));
             let name = &data.catalog.app(result.app).name.text;
             let frame = rect(
                 6.0,
-                6.0 + i as f64 * style.row,
+                6.0 + slot as f64 * style.row,
                 style.width - 12.0,
                 style.row,
             );
@@ -480,14 +483,14 @@ impl View {
             row.setTransparent(true);
             row.setBordered(false);
             row.setRefusesFirstResponder(true);
-            row.setTag(i as isize);
+            row.setTag(index as isize);
             row.setAccessibilityLabel(Some(&NSString::from_str(name)));
-            row.setAccessibilitySelected(i == data.selected);
+            let selected = index == data.selection.index();
+            row.setAccessibilitySelected(selected);
             unsafe {
                 row.setTarget(Some(controller));
                 row.setAction(Some(sel!(launchRow:)));
             }
-            let selected = i == data.selected;
             if selected {
                 row.setWantsLayer(true);
                 if let Some(layer) = row.layer() {
@@ -567,7 +570,9 @@ impl View {
         }
 
         if visible == 0 {
-            let text = if data.catalog.count() == 0 {
+            let text = if data.discovering && data.catalog.count() == 0 {
+                "Finding apps…".to_owned()
+            } else if data.catalog.count() == 0 {
                 "No apps found".to_owned()
             } else if style.macos {
                 format!("No apps match “{}”", data.query.trim())
@@ -591,7 +596,6 @@ impl View {
         self.results
             .setSubviews(&NSArray::from_retained_slice(&subviews));
         CATransaction::commit();
-        visible
     }
 }
 
