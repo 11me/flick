@@ -1,7 +1,6 @@
-use crate::catalog::{App, Catalog, History, ResultRow, discover};
+use crate::catalog::{App, Catalog, History, SearchResults, discover};
 use crate::config::{Config, ConfigError, Shortcut};
 use crate::hotkey::Registration;
-use crate::search::is_unique_prefix;
 use crate::view::{Panel, Results, View};
 use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound};
@@ -61,7 +60,7 @@ impl Selection {
 struct Model {
     config: Config,
     catalog: Catalog,
-    results: Vec<ResultRow>,
+    results: SearchResults,
     selection: Selection,
 }
 
@@ -126,7 +125,7 @@ impl Controller {
             model: RefCell::new(Model {
                 config: Config::default(),
                 catalog: Catalog::new(),
-                results: Vec::new(),
+                results: SearchResults::default(),
                 selection: Selection::default(),
             }),
             view,
@@ -310,13 +309,14 @@ impl Controller {
         let mut model = state.model.borrow_mut();
         let selected_key = model
             .results
+            .rows
             .get(model.selection.index())
             .map(|row| model.catalog.app(row.app).key().to_owned());
         let Model {
             config, catalog, ..
         } = &mut *model;
         catalog.replace_apps(apps, config, &History::load());
-        model.results.clear();
+        model.results = SearchResults::default();
 
         if state.visible.get() {
             let query = state.view.input.stringValue().to_string();
@@ -324,6 +324,7 @@ impl Controller {
             let selected = selected_key.and_then(|key| {
                 model
                     .results
+                    .rows
                     .iter()
                     .position(|row| model.catalog.app(row.app).key() == key)
             });
@@ -390,7 +391,7 @@ impl Controller {
         let state = self.ivars();
         {
             let mut model = state.model.borrow_mut();
-            let count = model.results.len();
+            let count = model.results.rows.len();
             if count == 0 {
                 return;
             }
@@ -410,7 +411,7 @@ impl Controller {
         } = &mut *model;
         let data = Results {
             catalog,
-            rows: results,
+            rows: &results.rows,
             selection,
             query,
             max_rows: config.max_results,
@@ -438,13 +439,9 @@ impl Controller {
         }
         let unique_prefix = {
             let model = state.model.borrow();
-            is_unique_prefix(
-                &query.to_string(),
-                model
-                    .results
-                    .iter()
-                    .map(|row| &model.catalog.app(row.app).name),
-            )
+            model
+                .results
+                .allows_instant(&model.catalog, &query.to_string())
         };
         if unique_prefix {
             self.launch(0);
@@ -458,7 +455,7 @@ impl Controller {
         }
         let (workspace, key, name, path) = {
             let model = state.model.borrow();
-            let Some(result) = model.results.get(index) else {
+            let Some(result) = model.results.rows.get(index) else {
                 return;
             };
             let app = model.catalog.app(result.app);

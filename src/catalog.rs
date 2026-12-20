@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::search::{Match, Name, Usage, fuzzy, query_letters};
+use crate::search::{Match, Name, TypoMatcher, Usage, fuzzy, is_unique_prefix, query_letters};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImage, NSWorkspace};
 use objc2_foundation::{
@@ -32,6 +32,22 @@ impl App {
 pub struct ResultRow {
     pub app: usize,
     pub matched: Match,
+}
+
+#[derive(Default)]
+pub struct SearchResults {
+    pub rows: Vec<ResultRow>,
+    from_typo: bool,
+}
+
+impl SearchResults {
+    pub fn allows_instant(&self, catalog: &Catalog, query: &str) -> bool {
+        !self.from_typo
+            && is_unique_prefix(
+                query,
+                self.rows.iter().map(|row| &catalog.app(row.app).name),
+            )
+    }
 }
 
 pub struct Catalog {
@@ -85,7 +101,7 @@ impl Catalog {
         self.visible.len()
     }
 
-    pub fn search(&self, query: &str) -> Vec<ResultRow> {
+    pub fn search(&self, query: &str) -> SearchResults {
         let now = timestamp();
         let query = query_letters(query);
         let mut matches = self
@@ -98,6 +114,19 @@ impl Catalog {
                 })
             })
             .collect::<Vec<_>>();
+        let mut from_typo = false;
+        if matches.is_empty()
+            && !self.visible.is_empty()
+            && let Some(mut matcher) = TypoMatcher::new(&query)
+        {
+            matches.extend(self.visible.iter().filter_map(|&app| {
+                Some(ResultRow {
+                    app,
+                    matched: matcher.find(&self.app(app).name)?,
+                })
+            }));
+            from_typo = !matches.is_empty();
+        }
         matches.sort_unstable_by(|left, right| {
             let a = self.app(left.app);
             let b = self.app(right.app);
@@ -108,7 +137,10 @@ impl Catalog {
                 .then_with(|| a.name.order().cmp(b.name.order()))
                 .then_with(|| a.path.cmp(&b.path))
         });
-        matches
+        SearchResults {
+            rows: matches,
+            from_typo,
+        }
     }
 
     pub fn app(&self, index: usize) -> &App {
@@ -298,7 +330,6 @@ fn timestamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::is_unique_prefix;
 
     fn app(name: &str, bundle_id: &str) -> App {
         App {
@@ -313,6 +344,7 @@ mod tests {
     fn names<'a>(catalog: &'a Catalog, query: &str) -> Vec<&'a str> {
         catalog
             .search(query)
+            .rows
             .iter()
             .map(|row| catalog.app(row.app).name.text.as_str())
             .collect()
@@ -370,21 +402,89 @@ mod tests {
             &config,
             &history,
         );
-        let instant = |catalog: &Catalog, query| {
-            is_unique_prefix(
-                query,
-                catalog
-                    .search(query)
-                    .iter()
-                    .map(|row| &catalog.app(row.app).name),
-            )
-        };
+        let instant =
+            |catalog: &Catalog, query| catalog.search(query).allows_instant(catalog, query);
 
         assert!(!instant(&catalog, "TER"));
         config.hidden.push("iterm".into());
         catalog.prepare(&config, &history);
         assert!(instant(&catalog, "TER"));
         assert!(!instant(&catalog, ""));
+    }
+
+    #[test]
+    fn typo_fallback_preserves_normal_matches_and_cannot_launch_instantly() {
+        let mut config = Config::default();
+        config.priority.push("firefox".into());
+        let history = History::default();
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("Firefox", "com.test.firefox"),
+                app("Fierfox Nightly", "com.test.nightly"),
+            ],
+            &config,
+            &history,
+        );
+
+        let query = "fierfox";
+        assert_eq!(names(&catalog, query), ["Fierfox Nightly"]);
+        assert!(catalog.search(query).allows_instant(&catalog, query));
+
+        config.hidden.push("com.test.nightly".into());
+        catalog.prepare(&config, &history);
+        assert_eq!(names(&catalog, query), ["Firefox"]);
+        let results = catalog.search(query);
+        assert!(!results.allows_instant(&catalog, query));
+        assert!(!results.allows_instant(&catalog, "firefox"));
+        assert!(
+            catalog
+                .search("firefox")
+                .allows_instant(&catalog, "firefox")
+        );
+        assert_eq!(names(&catalog, "firefx"), ["Firefox"]);
+        assert!(!catalog.search("firefx").from_typo);
+
+        config.hidden.push("firefox".into());
+        catalog.prepare(&config, &history);
+        assert!(names(&catalog, query).is_empty());
+    }
+
+    #[test]
+    fn typo_results_use_priority_then_edit_count_and_history() {
+        let mut config = Config::default();
+        let mut history = History::default();
+        for key in ["com.test.firebox", "com.test.plus"] {
+            history.entries.insert(
+                key.into(),
+                Usage {
+                    launches: 1,
+                    last_launch: timestamp(),
+                },
+            );
+        }
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("Firefox Pro", "com.test.firefox"),
+                app("Firebox Pro", "com.test.firebox"),
+                app("Firefox Pro Plus", "com.test.plus"),
+            ],
+            &config,
+            &history,
+        );
+
+        let query = "fierfoxpr";
+        assert_eq!(
+            names(&catalog, query),
+            ["Firefox Pro Plus", "Firefox Pro", "Firebox Pro"]
+        );
+        config.priority.push("com.test.firebox".into());
+        catalog.prepare(&config, &history);
+        assert_eq!(
+            names(&catalog, query),
+            ["Firebox Pro", "Firefox Pro Plus", "Firefox Pro"]
+        );
     }
 
     #[test]

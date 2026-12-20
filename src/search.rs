@@ -161,6 +161,112 @@ pub fn fuzzy(name: &Name, query: &[char]) -> Option<Match> {
     })
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Alignment {
+    edits: usize,
+    start: usize,
+}
+
+impl Alignment {
+    fn with_edits(self, edits: usize) -> Self {
+        Self {
+            edits: self.edits + edits,
+            ..self
+        }
+    }
+}
+
+pub struct TypoMatcher<'a> {
+    query: &'a [char],
+    limit: usize,
+    rows: [Vec<Alignment>; 4],
+}
+
+impl<'a> TypoMatcher<'a> {
+    pub fn new(query: &'a [char]) -> Option<Self> {
+        let limit = match query.len() {
+            0..5 => return None,
+            5..8 => 1,
+            _ => 2,
+        };
+        Some(Self {
+            query,
+            limit,
+            rows: Default::default(),
+        })
+    }
+
+    pub fn find(&mut self, name: &Name) -> Option<Match> {
+        let query = self.query;
+        if query.len() - self.limit > name.letters.len() {
+            return None;
+        }
+        for row in &mut self.rows {
+            row.resize(query.len() + 1, Alignment::default());
+        }
+        for (edits, cell) in self.rows[2].iter_mut().enumerate() {
+            *cell = Alignment { edits, start: 0 };
+        }
+
+        // A zero in each row's first cell lets the alignment start anywhere.
+        let mut best = None;
+        let mut previous_letter = None;
+        let mut second_previous_letter = None;
+        for (pos, letter) in name.letters.iter().enumerate() {
+            if letter.folded.is_whitespace() {
+                continue;
+            }
+            let [oldest, older, previous, current] = &mut self.rows;
+            current[0] = Alignment {
+                edits: 0,
+                start: pos + 1,
+            };
+            for (index, &needle) in query.iter().enumerate() {
+                let substituted = previous[index].with_edits(usize::from(needle != letter.folded));
+                let inserted = previous[index + 1].with_edits(1);
+                let deleted = current[index].with_edits(1);
+                let mut aligned = substituted.min(inserted).min(deleted);
+                if index > 0 && previous_letter == Some(needle) && query[index - 1] == letter.folded
+                {
+                    aligned = aligned.min(older[index - 1].with_edits(1));
+                }
+                // Two edits can put an extra letter between the swapped pair.
+                if self.limit == 2 {
+                    if index > 1
+                        && previous_letter == Some(needle)
+                        && query[index - 2] == letter.folded
+                    {
+                        aligned = aligned.min(older[index - 2].with_edits(2));
+                    }
+                    if index > 0
+                        && second_previous_letter == Some(needle)
+                        && query[index - 1] == letter.folded
+                    {
+                        aligned = aligned.min(oldest[index - 1].with_edits(2));
+                    }
+                }
+                current[index + 1] = aligned;
+            }
+            let aligned = current[query.len()];
+            if aligned.edits <= self.limit && best.is_none_or(|(best, _)| aligned < best) {
+                best = Some((aligned, pos));
+            }
+            self.rows.rotate_left(1);
+            second_previous_letter = previous_letter;
+            previous_letter = Some(letter.folded);
+        }
+
+        let (aligned, end) = best?;
+        let start = name.letters[aligned.start..=end]
+            .iter()
+            .find(|letter| !letter.folded.is_whitespace())?;
+        Some(Match {
+            score: -(aligned.edits as i64),
+            ranges: std::iter::once(start.range.start..name.letters[end].range.end).collect(),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
     pub launches: u32,
@@ -207,6 +313,52 @@ mod tests {
             matches("🧰 Éditeur", "é D").unwrap().ranges,
             vec![3..4, 4..5]
         );
+    }
+
+    fn typo(name: &str, query: &str) -> Option<Match> {
+        TypoMatcher::new(&query_letters(query))?.find(&Name::new(name.into()))
+    }
+
+    #[test]
+    fn typo_matches_each_edit_inside_an_app_name() {
+        for query in ["fierfox", "fireffox", "firfox", "firef0x"] {
+            let result = typo("Mozilla Firefox ESR", query).unwrap();
+            assert_eq!(result.score, -1, "{query:?}");
+            assert_eq!(
+                result.ranges.as_slice(),
+                std::slice::from_ref(&(8..15)),
+                "{query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn typo_edit_limits_count_query_characters_without_spaces() {
+        assert!(typo("abcde", "ab cx").is_none());
+        assert_eq!(typo("abcde", "ab cdx").unwrap().score, -1);
+        assert!(typo("abcdefgh", "a bcxxfg").is_none());
+        assert_eq!(typo("abcdefgh", "abcxxfgh").unwrap().score, -2);
+        assert!(typo("abcdefghi", "abcxxxghi").is_none());
+        assert!(typo("🧰🧰🧰🧰", "🧰🧰🧰x").is_none());
+    }
+
+    #[test]
+    fn typo_combines_a_transposition_and_an_insertion_or_deletion() {
+        assert_eq!(typo("xyzcapqr", "xyzabcpqr").unwrap().score, -2);
+        assert_eq!(typo("xyzabcpqr", "xyzcapqr").unwrap().score, -2);
+    }
+
+    #[test]
+    fn typo_handles_unicode_and_searches_across_spaces() {
+        let result = typo("🧰 Éditeur Pro", "éDTieur").unwrap();
+        assert_eq!(result.score, -1);
+        assert_eq!(result.ranges.as_slice(), std::slice::from_ref(&(3..10)));
+        let result = typo("🧰 Éditeur Pro", "🧰 éDTieur").unwrap();
+        assert_eq!(result.score, -1);
+        assert_eq!(result.ranges.as_slice(), std::slice::from_ref(&(0..10)));
+        let result = typo("Google Chrome Canary", "googlechorme").unwrap();
+        assert_eq!(result.score, -1);
+        assert_eq!(result.ranges.as_slice(), std::slice::from_ref(&(0..13)));
     }
 
     #[test]
