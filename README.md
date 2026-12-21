@@ -12,7 +12,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-dark.png">
-    <img src="docs/screenshots/macos-light.png" width="640" alt="Flick shows fictional results in the macOS theme.">
+    <img src="docs/screenshots/macos-light.png" width="640" alt="The macOS theme shows Calendar and Calculator for the search “cal”.">
   </picture>
 </p>
 
@@ -65,10 +65,10 @@ Add app names or bundle IDs to either list. [View all settings](config.example.t
 
 ## Themes
 
-Flick follows your Mac’s appearance. For the compact theme below, set `theme = "omarchy"` under `[appearance]`.
+The default theme follows your Mac’s light or dark appearance. For the same search in the compact theme below, set `theme = "omarchy"` under `[appearance]`.
 
 <p align="center">
-  <img src="docs/screenshots/omarchy.png" width="520" alt="Flick highlights matching letters in the compact theme.">
+  <img src="docs/screenshots/omarchy.png" width="520" alt="The Omarchy theme highlights “cal” in Calendar and Calculator.">
 </p>
 
 ## Build and test
