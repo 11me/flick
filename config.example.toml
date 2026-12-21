@@ -1,14 +1,14 @@
 # Copy to ~/.config/flick/config.toml.
-# Free Command+Space in macOS Keyboard Shortcuts if Spotlight uses it.
+# Free Command+Space in macOS Keyboard Shortcuts if another app uses it.
 # Set "option+space" to use Option+Space instead.
 hotkey = "cmd+space"
 # Launch as soon as typing a prefix leaves one matching app.
 # instant = true
 # Use exact app names or bundle IDs. Capitalization does not matter.
 # List matching priority apps first, in this order.
-# priority = ["Terminal", "Safari"]
+# priority = ["Example One"]
 # Hide apps from all results, even if they are also listed in priority.
-# hidden = ["Chess"]
+# hidden = ["Example Two"]
 
 [appearance]
 theme = "macos" # macos or omarchy
