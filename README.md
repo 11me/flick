@@ -1,11 +1,12 @@
 <h1 align="center">Flick</h1>
 
 <p align="center">
-  A native macOS app launcher with fuzzy search. Built with Rust and AppKit.
+  A fast, keyboard-first app launcher for macOS. Built with Rust and AppKit.
 </p>
 
 <p align="center">
-  <kbd>⌘ Space</kbd> → type <strong>ca</strong> → <kbd>Return</kbd> → Calendar
+  <strong>0.03 ms</strong> median search for <code>trm</code> across 500 sample apps ·
+  <strong>339 KiB</strong> download
 </p>
 
 <p align="center">
@@ -14,6 +15,18 @@
     <img src="docs/screenshots/macos-light.png" width="686" alt="Flick selects Calendar for the query ca.">
   </picture>
 </p>
+
+## Performance
+
+Flick finds apps in the background and searches the list in memory as you type. If nothing matches, it tries Russian-to-U.S. key mapping, then typo correction.
+
+| Search | Query | Finds | Median | 95th percentile |
+| --- | --- | --- | ---: | ---: |
+| Fuzzy | `trm` | Terminal | 0.03 ms | 0.04 ms |
+| Russian keyboard layout | `еудупкфь` | Telegram | 0.04 ms | 0.05 ms |
+| Typo correction | `fierfox` | Firefox | 0.11 ms | 0.14 ms |
+
+The benchmark used [Flick 0.4.0](https://github.com/11me/flick/releases/tag/v0.4.0) on an Apple M5 with 500 synthetic app names. Each query ran 1,001 times after warmup. Timings cover matching and ranking only. They exclude panel rendering and app launch.
 
 ## Install with Homebrew
 
@@ -30,17 +43,15 @@ Apple has not notarized Flick. If macOS blocks it, [build from source](#build-an
 
 ## Use Flick
 
-- Press **⌘ Space** to open Flick. If that shortcut is in use, try **⌥ Space**.
-- Type `trm` to find Terminal. Leave the field empty to see recent and frequent apps.
+- Press **⌘ Space** to open Flick. Try **⌥ Space** if Spotlight uses that shortcut.
+- Type part of an app name or leave the field empty for recent and frequent apps.
 - Use **↑** and **↓** to select an app. Press **Return** to open it or **Esc** to cancel.
 
-If nothing matches, Flick tries the same keys on U.S. QWERTY for Russian ЙЦУКЕН input. For example, `еудупкфь` finds Telegram.
+Flick allows one typo from 5 characters and two from 8.
 
-Flick then checks for typos. It allows one typo from 5 characters and two from 8. Converted and corrected matches require confirmation.
+### Skip Return with Instant
 
-### App preferences
-
-Put these settings at the top of `~/.config/flick/config.toml`. Reopen the panel to apply changes.
+Add these settings at the top of `~/.config/flick/config.toml`. Reopen Flick’s panel to apply changes.
 
 ```toml
 instant = true
@@ -48,21 +59,19 @@ priority = ["Terminal", "Safari"]
 hidden = ["Chess"]
 ```
 
-- **[Instant](https://tools.suckless.org/dmenu/patches/instant/)** skips **Return** when only one app matches and its name starts with what you typed.
+- **[Instant](https://tools.suckless.org/dmenu/patches/instant/)** opens an app when only one match remains and its name starts with your query. Fuzzy shortcuts, layout conversions, and typo corrections still require confirmation.
 - **Priority** lists matching apps first, in your chosen order.
-- **Hidden** removes apps from results, even if they also have priority.
+- **Hidden** excludes apps from search, even if they also have priority.
 
-Use app names or bundle IDs. Fuzzy abbreviations like `trm` still need **Return**.
+Use app names or bundle IDs. [View all settings](config.example.toml)
 
 ## Themes
 
-Flick follows your Mac’s appearance by default. For the compact theme below, set `theme = "omarchy"` under `[appearance]` in `~/.config/flick/config.toml`.
+Flick follows your Mac’s appearance. For the compact theme below, set `theme = "omarchy"` under `[appearance]`.
 
 <p align="center">
   <img src="docs/screenshots/omarchy.png" width="520" alt="The Omarchy theme highlights the letters t, r and m in Terminal.">
 </p>
-
-[View all settings](config.example.toml)
 
 ## Build and test
 
