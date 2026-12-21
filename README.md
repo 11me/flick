@@ -34,7 +34,9 @@ Apple has not notarized Flick. If macOS blocks it, [build from source](#build-an
 - Type `trm` to find Terminal. Leave the field empty to see recent and frequent apps.
 - Use **↑** and **↓** to select an app. Press **Return** to open it or **Esc** to cancel.
 
-If fuzzy search finds no matches, Flick allows one typo from 5 characters and two from 8. Typo matches always need confirmation.
+If nothing matches, Flick tries the same keys on U.S. QWERTY for Russian ЙЦУКЕН input. For example, `еудупкфь` finds Telegram.
+
+Flick then checks for typos. It allows one typo from 5 characters and two from 8. Converted and corrected matches require confirmation.
 
 ### App preferences
 

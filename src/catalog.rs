@@ -1,5 +1,7 @@
 use crate::config::Config;
-use crate::search::{Match, Name, TypoMatcher, Usage, fuzzy, is_unique_prefix, query_letters};
+use crate::search::{
+    Match, Name, TypoMatcher, Usage, fuzzy, is_unique_prefix, query_letters, remap_russian,
+};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImage, NSWorkspace};
 use objc2_foundation::{
@@ -37,12 +39,12 @@ pub struct ResultRow {
 #[derive(Default)]
 pub struct SearchResults {
     pub rows: Vec<ResultRow>,
-    from_typo: bool,
+    requires_confirmation: bool,
 }
 
 impl SearchResults {
     pub fn allows_instant(&self, catalog: &Catalog, query: &str) -> bool {
-        !self.from_typo
+        !self.requires_confirmation
             && is_unique_prefix(
                 query,
                 self.rows.iter().map(|row| &catalog.app(row.app).name),
@@ -104,30 +106,25 @@ impl Catalog {
     pub fn search(&self, query: &str) -> SearchResults {
         let now = timestamp();
         let query = query_letters(query);
-        let mut matches = self
-            .visible
-            .iter()
-            .filter_map(|&app| {
-                Some(ResultRow {
-                    app,
-                    matched: fuzzy(&self.app(app).name, &query)?,
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut from_typo = false;
-        if matches.is_empty()
-            && !self.visible.is_empty()
-            && let Some(mut matcher) = TypoMatcher::new(&query)
-        {
-            matches.extend(self.visible.iter().filter_map(|&app| {
-                Some(ResultRow {
-                    app,
-                    matched: matcher.find(&self.app(app).name)?,
-                })
-            }));
-            from_typo = !matches.is_empty();
-        }
-        matches.sort_unstable_by(|left, right| {
+        let mut rows = self.match_visible(|name| fuzzy(name, &query));
+        let requires_confirmation = if rows.is_empty() && !self.visible.is_empty() {
+            let remapped = remap_russian(&query);
+            if let Some(letters) = &remapped {
+                rows = self.match_visible(|name| fuzzy(name, letters));
+            }
+            if rows.is_empty() {
+                rows = self.typo_matches(&query);
+            }
+            if rows.is_empty()
+                && let Some(letters) = &remapped
+            {
+                rows = self.typo_matches(letters);
+            }
+            !rows.is_empty()
+        } else {
+            false
+        };
+        rows.sort_unstable_by(|left, right| {
             let a = self.app(left.app);
             let b = self.app(right.app);
             a.priority
@@ -138,9 +135,28 @@ impl Catalog {
                 .then_with(|| a.path.cmp(&b.path))
         });
         SearchResults {
-            rows: matches,
-            from_typo,
+            rows,
+            requires_confirmation,
         }
+    }
+
+    fn match_visible(&self, mut find: impl FnMut(&Name) -> Option<Match>) -> Vec<ResultRow> {
+        self.visible
+            .iter()
+            .filter_map(|&app| {
+                Some(ResultRow {
+                    app,
+                    matched: find(&self.app(app).name)?,
+                })
+            })
+            .collect()
+    }
+
+    fn typo_matches(&self, query: &[char]) -> Vec<ResultRow> {
+        let Some(mut matcher) = TypoMatcher::new(query) else {
+            return Vec::new();
+        };
+        self.match_visible(|name| matcher.find(name))
     }
 
     pub fn app(&self, index: usize) -> &App {
@@ -443,11 +459,110 @@ mod tests {
                 .allows_instant(&catalog, "firefox")
         );
         assert_eq!(names(&catalog, "firefx"), ["Firefox"]);
-        assert!(!catalog.search("firefx").from_typo);
+        assert!(!catalog.search("firefx").requires_confirmation);
 
         config.hidden.push("firefox".into());
         catalog.prepare(&config, &history);
         assert!(names(&catalog, query).is_empty());
+    }
+
+    #[test]
+    fn russian_queries_find_telegram_and_require_confirmation() {
+        let mut config = Config::default();
+        config.instant = true;
+        let history = History::default();
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![app("Telegram", "com.test.telegram")],
+            &config,
+            &history,
+        );
+
+        let queries = ["еудупкфь", "Еу ДУ", "еудукпфь"];
+        for query in queries {
+            assert_eq!(names(&catalog, query), ["Telegram"]);
+            let results = catalog.search(query);
+            assert!(!results.allows_instant(&catalog, query));
+            assert!(!results.allows_instant(&catalog, "Telegram"));
+        }
+        assert!(catalog.search("Tele").allows_instant(&catalog, "Tele"));
+
+        config.hidden.push("com.test.telegram".into());
+        catalog.prepare(&config, &history);
+        for query in queries {
+            assert!(names(&catalog, query).is_empty());
+        }
+    }
+
+    #[test]
+    fn russian_fallback_preserves_native_fuzzy_and_typo_order() {
+        let mut config = Config::default();
+        config.priority = vec!["zyltrc".into(), "zyltrd".into()];
+        let history = History::default();
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("Яндекс", "com.test.yandex"),
+                app("Яндекч", "com.test.native-typo"),
+                app("Zyltrc", "com.test.remapped"),
+                app("Zyltrd", "com.test.remapped-typo"),
+            ],
+            &config,
+            &history,
+        );
+
+        let query = "яндекс";
+        assert_eq!(names(&catalog, query), ["Яндекс"]);
+        assert!(catalog.search(query).allows_instant(&catalog, query));
+
+        config.hidden.push("яндекс".into());
+        catalog.prepare(&config, &history);
+        assert_eq!(names(&catalog, query), ["Zyltrc"]);
+
+        config.hidden.push("zyltrc".into());
+        catalog.prepare(&config, &history);
+        assert_eq!(names(&catalog, query), ["Яндекч"]);
+
+        config.hidden.push("яндекч".into());
+        catalog.prepare(&config, &history);
+        assert_eq!(names(&catalog, query), ["Zyltrd"]);
+    }
+
+    #[test]
+    fn remapped_matches_use_priority_history_and_name_utf16_offsets() {
+        let mut config = Config::default();
+        let mut history = History::default();
+        history.entries.insert(
+            "com.test.two".into(),
+            Usage {
+                launches: 1,
+                last_launch: timestamp(),
+            },
+        );
+        let mut catalog = Catalog::new();
+        catalog.replace_apps(
+            vec![
+                app("🧰 Telegram One", "com.test.one"),
+                app("🧰 Telegram Two", "com.test.two"),
+            ],
+            &config,
+            &history,
+        );
+
+        let query = "Еу ДУ";
+        assert_eq!(
+            names(&catalog, query),
+            ["🧰 Telegram Two", "🧰 Telegram One"]
+        );
+        let results = catalog.search(query);
+        assert_eq!(results.rows[0].matched.ranges, [3..4, 4..5, 5..6, 6..7]);
+
+        config.priority.push("com.test.one".into());
+        catalog.prepare(&config, &history);
+        assert_eq!(
+            names(&catalog, query),
+            ["🧰 Telegram One", "🧰 Telegram Two"]
+        );
     }
 
     #[test]

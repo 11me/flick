@@ -67,6 +67,20 @@ pub fn query_letters(query: &str) -> Vec<char> {
         .collect()
 }
 
+pub fn remap_russian(letters: &[char]) -> Option<Vec<char>> {
+    // U.S. keys for а through я in Cyrillic code point order.
+    const US_KEYS: &[u8; 32] = b"f,dult;pbqrkvyjghcnea[wxio]sm'.z";
+    let us_key = |ch: char| match ch {
+        'а'..='я' => char::from(US_KEYS[(ch as u32 - 'а' as u32) as usize]),
+        'ё' => '\\',
+        _ => ch,
+    };
+    if !letters.iter().any(|&ch| us_key(ch) != ch) {
+        return None;
+    }
+    Some(letters.iter().copied().map(us_key).collect())
+}
+
 pub fn is_unique_prefix<'a>(query: &str, mut matches: impl Iterator<Item = &'a Name>) -> bool {
     let Some(name) = matches.next() else {
         return false;
@@ -313,6 +327,16 @@ mod tests {
             matches("🧰 Éditeur", "é D").unwrap().ranges,
             vec![3..4, 4..5]
         );
+    }
+
+    #[test]
+    fn remaps_russian_letter_keys_to_us_positions() {
+        let letters = query_letters("ЙЦУКЕНГШЩЗХЪЁ ФЫВАПРОЛДЖЭ ЯЧСМИТЬБЮ 123");
+        assert_eq!(
+            remap_russian(&letters).unwrap().iter().collect::<String>(),
+            "qwertyuiop[]\\asdfghjkl;'zxcvbnm,.123"
+        );
+        assert!(remap_russian(&query_letters("Telegram")).is_none());
     }
 
     fn typo(name: &str, query: &str) -> Option<Match> {
