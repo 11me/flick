@@ -2,6 +2,7 @@ mod catalog;
 mod config;
 mod controller;
 mod hotkey;
+mod launch_env;
 mod search;
 mod view;
 
@@ -11,6 +12,11 @@ use objc2_foundation::{MainThreadMarker, ns_string};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    if let Err(error) = launch_env::sanitize() {
+        eprintln!("Flick could not prepare its launch environment: {error}");
+        return ExitCode::FAILURE;
+    }
+
     autoreleasepool(|_| {
         let mtm = MainThreadMarker::new().unwrap();
         let app = NSApplication::sharedApplication(mtm);
