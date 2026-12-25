@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>0.031 ms</strong> median search across 500 generated names ·
-  <strong>339 KiB</strong> download
+  <strong>345 KiB</strong> download
 </p>
 
 <p align="center">
